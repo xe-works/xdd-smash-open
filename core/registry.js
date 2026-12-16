@@ -1,40 +1,56 @@
 import { assertHook } from './interfaces.js';
 
-const STAGES = ['prebid-ssp', 'prebid-dsp', 'postbid-dsp', 'postbid-ssp'];
+export const STAGES = ['prebid-ssp', 'prebid-dsp', 'on-dsp-response', 'postbid-dsp', 'postbid-ssp'];
+
+// A hook decides (default) or observes. Each type has its own list per stage,
+// the value is its index there, and decide hooks run before observe hooks.
+//   DECIDE  — null or a throw blocks the request (runDecide)
+//   OBSERVE — runs after every decide hook of the stage, also when one of them
+//             blocked; null is ignored and a throw is only recorded (runObserve)
+export const HOOK_TYPE = Object.freeze({
+  DECIDE: 0,
+  OBSERVE: 1,
+});
+
+const TYPES = Object.values(HOOK_TYPE);
 
 export function createRegistry() {
-  const index = new Map(STAGES.map(s => [s, []]));
+  const index = new Map(STAGES.map(s => [s, TYPES.map(() => [])]));
 
-  function register(stage, target, handler, label) {
+  function register(stage, target, handler, label, { type = HOOK_TYPE.DECIDE } = {}) {
     if (!STAGES.includes(stage)) {
       throw new Error(`Unknown stage "${stage}". Valid: ${STAGES.join(', ')}`);
     }
+    if (!TYPES.includes(type)) {
+      throw new Error(`Unknown hook type "${type}". Valid: HOOK_TYPE.${Object.keys(HOOK_TYPE).join(', HOOK_TYPE.')}`);
+    }
     assertHook(handler, label);
-    index.get(stage).push({ handler, target, score: specificity(target), label });
+
+    const entries = index.get(stage)[type];
+    entries.push({ handler, target, score: specificity(target), label });
+    entries.sort((a, b) => a.score - b.score);
   }
 
-  // Returns handlers matching ctx, ordered least-specific → most-specific
-  function resolve(stage, ctx) {
-    const entries = index.get(stage);
-    if (!entries?.length) return [];
-
-    return entries
-      .filter(e => matchesTarget(e.target, ctx))
-      .sort((a, b) => a.score - b.score)
-      .map(e => e.handler);
+  // Returns handlers matching ctx, ordered least-specific → most-specific.
+  // Without a type: every hook of the stage in run order (decide, then observe).
+  // With a type: only the hooks of that type.
+  function resolve(stage, ctx, type) {
+    return select(stage, ctx, type).map(e => e.handler);
   }
 
-  function resolveLabeled(stage, ctx) {
-    const entries = index.get(stage);
-    if (!entries?.length) return [];
-
-    return entries
-      .filter(e => matchesTarget(e.target, ctx))
-      .sort((a, b) => a.score - b.score)
-      .map(e => ({ handler: e.handler, label: e.label }));
+  function resolveLabeled(stage, ctx, type) {
+    return select(stage, ctx, type).map(e => ({ handler: e.handler, label: e.label }));
   }
 
   return { register, resolve, resolveLabeled };
+
+  function select(stage, ctx, type) {
+    const lists = index.get(stage);
+    if (!lists) return [];
+
+    const entries = type === undefined ? lists.flat() : (lists[type] ?? []);
+    return entries.filter(e => matchesTarget(e.target, ctx));
+  }
 }
 
 function specificity(target) {

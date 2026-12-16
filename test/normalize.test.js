@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseResponse, buildResponse, buildNoResponse } from '../core/protocol/openrtb25/normalize.js';
 
@@ -135,4 +135,18 @@ test('a no-bid carries reported feature data too', () => {
 test('ext.smash has no ext key when nothing was reported', () => {
   const result = buildResponse(makeCtx(parseResponse(DSP_RESPONSE)));
   assert.equal(result.ext.smash.ext, undefined);
+});
+
+describe('ctx.io', () => {
+  test('the DSP request and response on ctx.io never reach ext.smash', () => {
+    const ctx = makeCtx(parseResponse(DSP_RESPONSE));
+    ctx.io = {
+      dspRequest: { url: 'https://dsp.example/bid', headers: { Authorization: 'Bearer secret' }, body: {} },
+      dspResponse: { headers: {}, raw: '{"secret":"body"}' },
+    };
+
+    const result = buildResponse(ctx);
+    assert.deepEqual(result.ext.smash.dsp, { latency: 50, status: 'ok', code: 200 });
+    assert.ok(!JSON.stringify(result).includes('secret'));
+  });
 });
