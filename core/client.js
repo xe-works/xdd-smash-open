@@ -12,11 +12,11 @@ export function createClient() {
   const httpAgent = new http.Agent(agentOpts);
   const httpsAgent = new https.Agent(agentOpts);
 
-  async function request({ url, body, headers }, timeoutMs) {
+  async function request({ url, body, headers, serialize }, timeoutMs) {
     const parsed = new URL(url);
     const transport = parsed.protocol === 'https:' ? https : http;
     const agent = parsed.protocol === 'https:' ? httpsAgent : httpAgent;
-    const payload = JSON.stringify(body);
+    const payload = serialize ? serialize() : JSON.stringify(body);
 
     return new Promise((resolve) => {
       let done = false;
@@ -47,14 +47,14 @@ export function createClient() {
           clearTimeout(timer);
           done = true;
           res.resume();
-          return resolve({ status: 'no-bid' });
+          return resolve({ status: 'no-bid', headers: res.headers });
         }
 
         if (res.statusCode !== 200) {
           clearTimeout(timer);
           done = true;
           res.resume();
-          return resolve({ status: 'dsp-error', code: res.statusCode });
+          return resolve({ status: 'dsp-error', code: res.statusCode, headers: res.headers });
         }
 
         const chunks = [];
@@ -63,10 +63,11 @@ export function createClient() {
           if (done) return;
           clearTimeout(timer);
           done = true;
+          const raw = Buffer.concat(chunks).toString();
           try {
-            resolve({ status: 'ok', body: JSON.parse(Buffer.concat(chunks).toString()) });
+            resolve({ status: 'ok', body: JSON.parse(raw), headers: res.headers, raw });
           } catch {
-            resolve({ status: 'dsp-error', code: res.statusCode });
+            resolve({ status: 'dsp-error', code: res.statusCode, headers: res.headers, raw });
           }
         });
       });

@@ -6,10 +6,13 @@ export function build(ctx) {
   applyPatches(body, ctx._patches);
   stripSignal(body);
 
+  let raw = null;
+
   return {
     url: ctx._endpoint ?? ctx.destination.url,
     body,
     headers: ctx._headers,
+    serialize: () => (raw ??= JSON.stringify(body)),
   };
 }
 

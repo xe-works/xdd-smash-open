@@ -1,11 +1,10 @@
 import { readdirSync, statSync } from 'node:fs';
 import { resolve, join, basename, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { STAGES } from '../../core/registry.js';
 import { wrapHandler } from './validate.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
-
-const STAGES = ['prebid-ssp', 'prebid-dsp', 'postbid-dsp', 'postbid-ssp'];
 
 // Scan features/injector/dsp/ and ssp/.
 // Returns entries: { side, bidder, stage, label, error? }
@@ -76,7 +75,7 @@ async function registerHook(filePath, label, stage, target, registry, entry) {
 //
 // Directory named '_' means any bidder — knownBidder is not set in target.
 // Useful for seat- or ep- adapters that apply across all DSPs/SSPs.
-function parseBidderFilename(filename, knownBidder, side) {
+export function parseBidderFilename(filename, knownBidder, side) {
   const stage = parseStageFromFilename(filename);
   if (!stage) return null;
 

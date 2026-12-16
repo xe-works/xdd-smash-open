@@ -165,6 +165,13 @@ export class BidContext {
       pipeline: [],
     };
 
+    // What went over the wire, for hooks to read. Unlike meta, never sent back
+    // to the caller: it holds auth headers and full bodies.
+    this.io = {
+      dspRequest: null, // the built request as sent ({ url, body, headers, serialize() }); null when the DSP was not called
+      dspResponse: null, // { headers, raw } when a response came; raw is null when its body was not read
+    };
+
     this._raw = raw;
     this._patches = []; // { path, value } — imp.X patches broadcast to ALL imps
     this._headers = {};

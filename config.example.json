@@ -67,6 +67,9 @@
       }
     ]
   },
+  "dspTrace": {
+    "enabled": false
+  },
   "pipeline": {
     "overheadMs": 5
   }

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from '../core/protocol/openrtb25/builder.js';
 
@@ -76,4 +76,18 @@ test('falls back to destination.url', () => {
 test('includes headers from ctx._headers', () => {
   const ctx = makeCtx({ _headers: { Authorization: 'Basic xyz' } });
   assert.equal(build(ctx).headers.Authorization, 'Basic xyz');
+});
+
+describe('serialize', () => {
+  test('serialize returns the body as JSON', () => {
+    const req = build(makeCtx());
+    assert.equal(req.serialize(), JSON.stringify(req.body));
+  });
+
+  test('serialize works the body out once and returns the same string after', () => {
+    const req = build(makeCtx());
+    const first = req.serialize();
+    req.body.id = 'changed after the first call';
+    assert.equal(req.serialize(), first);
+  });
 });
