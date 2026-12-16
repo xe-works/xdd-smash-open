@@ -1,7 +1,7 @@
 import { detectCodec } from './protocol/detect.js';
 import { readSignal } from './signal.js';
 import { createClient } from './client.js';
-import { recordRequest } from './metrics.js';
+import { recordObserverError, recordRequest } from './metrics.js';
 import { HOOK_TYPE } from './registry.js';
 import { performance } from 'node:perf_hooks';
 
@@ -82,7 +82,7 @@ async function runChain(stage, ctx, registry) {
   ctx.meta.pipeline.push(trace);
 
   const result = await runDecide(stage, ctx, registry.resolveLabeled(stage, ctx, HOOK_TYPE.DECIDE), trace);
-  await runObserve(stage, ctx, registry.resolveLabeled(stage, ctx, HOOK_TYPE.OBSERVE), trace);
+  runObserve(stage, ctx, registry.resolveLabeled(stage, ctx, HOOK_TYPE.OBSERVE), trace);
   return result;
 }
 
@@ -111,11 +111,14 @@ async function runDecide(stage, ctx, hooks, trace) {
   return ctx;
 }
 
-async function runObserve(stage, ctx, hooks, trace) {
+function runObserve(stage, ctx, hooks, trace) {
   for (const { handler, label } of hooks) {
     trace.handlers.push(label);
     try {
-      await handler(ctx);
+      const pending = handler(ctx);
+      if (typeof pending?.then === 'function') {
+        pending.catch(() => recordObserverError(ctx, stage, label));
+      }
     } catch (err) {
       ctx.meta.errors.push({ stage, handler: label, error: err.message });
     }
