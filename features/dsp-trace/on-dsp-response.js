@@ -8,7 +8,7 @@ function safeUrl(url) {
 }
 
 export default function dspTrace(ctx) {
-    if (ctx.ext?.dspTrace !== true) return ctx;
+    if (!ctx.ext?.dspTrace) return ctx;
 
     const { status, code } = ctx.meta.dsp;
     const { dspRequest, dspResponse } = ctx.io;

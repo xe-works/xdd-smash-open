@@ -107,9 +107,16 @@ registry.register('on-dsp-response', target, hook, label, { type: HOOK_TYPE.OBSE
 |---|---|---|
 | Returns `null` | stops the pipeline: no-bid, `blockedBy` = the stage | ignored |
 | Throws | logged to `ctx.meta.errors`, no-bid | logged to `ctx.meta.errors`, nothing else |
+| Returns a promise | awaited before the next hook | not awaited; a rejection is counted in `smash_observer_errors_total` |
 | Runs | in order until one stops the stage | after every decide hook of the stage, also when one of them stopped it |
 
-An observer is for anything that watches rather than decides: logging, tracing, metrics. Because it runs last in its stage, it sees the stage's final state. It still gets the same `ctx` and could change it; do not.
+An observer is for anything that watches rather than decides: logging, tracing, metrics. Because it runs last in its stage, it sees the stage's final state.
+
+> [!IMPORTANT]
+> **An observer must not change `ctx` or delay the response.**
+> - Write only via `ctx.report()` and `ctx.track()`.
+> - The pipeline does not await it, so call `ctx.report()` before any `await`.
+> - Start I/O without awaiting it and catch its rejection.
 
 ---
 

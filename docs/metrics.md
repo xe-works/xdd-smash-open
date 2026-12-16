@@ -25,6 +25,7 @@ Without a token the endpoint is open — always set `metricsToken` in production
 | `smash_request_duration_milliseconds` | histogram | `endpoint_id` | Full pipeline duration |
 | `smash_dsp_latency_milliseconds` | histogram | `endpoint_id`, `dsp_status` | DSP HTTP call duration |
 | `smash_blocks_total` | counter | `endpoint_id`, `blocked_by` | Requests blocked by a pipeline stage |
+| `smash_observer_errors_total` | counter | `client`, `stage`, `handler` | Observers whose returned promise rejected |
 
 **`outcome`** values: `bid` · `nobid` · `blocked` · `error`
 

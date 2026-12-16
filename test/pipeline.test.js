@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 import { pipeline } from '../core/pipeline.js';
 import { createRegistry, HOOK_TYPE } from '../core/registry.js';
 
@@ -429,6 +430,44 @@ describe('hook types in runChain', () => {
     assert.ok(isNoBid(result));
     assert.equal(result.ext.smash.blockedBy, 'prebid-dsp');
     assert.deepEqual(result.ext.smash.pipeline.find(e => e.stage === 'prebid-dsp').handlers, ['block', 'watch']);
+  });
+
+  test('the pipeline does not wait for an observer', async () => {
+    const registry = createRegistry();
+    let release;
+    registry.register('on-dsp-response', null, () => new Promise(resolve => { release = resolve; }), 'slow', OBSERVE);
+    const postbid = spyOn(registry, 'postbid-dsp');
+    const result = await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient(DSP_OK));
+    assert.equal(result.seatbid[0].bid[0].price, 1.5);
+    assert.equal(postbid.length, 1, 'the next stage ran while the observer was still pending');
+    release();
+  });
+
+  test('the synchronous part of an async observer runs before the next hook', async () => {
+    const registry = createRegistry();
+    const order = [];
+    registry.register('on-dsp-response', null, async ctx => {
+      order.push('observer');
+      ctx.report('watch', { seen: true });
+      await new Promise(() => {});
+    }, 'watch', OBSERVE);
+    registry.register('postbid-dsp', null, ctx => { order.push('postbid-dsp'); return ctx; }, 'next');
+    const result = await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient(DSP_OK));
+    assert.deepEqual(order, ['observer', 'postbid-dsp']);
+    assert.deepEqual(result.ext.smash.ext, { watch: { seen: true } });
+  });
+
+  test('an observer that rejects is counted, not reported, and does not block', async () => {
+    const registry = createRegistry();
+    registry.register('on-dsp-response', null, async () => { throw new Error('async boom'); }, 'rejecting-watch', OBSERVE);
+    const result = await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient(DSP_OK));
+    await setImmediate();
+    assert.equal(result.seatbid[0].bid[0].price, 1.5);
+    assert.equal(result.ext.smash.blockedBy, undefined);
+    assert.equal(result.ext.smash.errors, undefined);
+    const { registry: metrics } = await import('../core/metrics.js');
+    const errors = await metrics.getSingleMetricAsString('smash_observer_errors_total');
+    assert.match(errors, /stage="on-dsp-response",handler="rejecting-watch"} 1/);
   });
 
   test('a decide hook that throws blocks, and the observers still run', async () => {
