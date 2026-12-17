@@ -40,5 +40,10 @@ export function setPath(obj, path, value) {
 
 // A hook may throw anything, including null or a string.
 export function errorMessage(err) {
-  return typeof err?.message === 'string' ? err.message : String(err);
+  if (typeof err?.message === 'string') return err.message;
+  try {
+    return String(err);
+  } catch {
+    return 'unknown error';
+  }
 }

@@ -129,6 +129,16 @@ test('answers 500 for a handler that throws null', async () => {
   });
 });
 
+test('answers 500 for a handler that throws an object String() cannot convert', async () => {
+  await withServer(router => {
+    router.add('GET', '/boom', () => { throw Object.create(null); });
+  }, async request => {
+    const res = await request({ method: 'GET', path: '/boom' });
+    assert.equal(res.status, 500);
+    assert.deepEqual(JSON.parse(res.body), { error: 'unknown error' });
+  });
+});
+
 test('serves /metrics openly when no token is configured', async () => {
   await withServer((router, config) => {
     registerCoreRoutes(router, createRegistry(), config);
