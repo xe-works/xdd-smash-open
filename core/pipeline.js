@@ -3,6 +3,7 @@ import { readSignal } from './signal.js';
 import { createClient } from './client.js';
 import { recordObserverError, recordRequest } from './metrics.js';
 import { HOOK_TYPE } from './registry.js';
+import { errorMessage } from './utils.js';
 import { performance } from 'node:perf_hooks';
 
 const _defaultClient = createClient();
@@ -25,7 +26,7 @@ export async function pipeline(req, body, registry, client = _defaultClient) {
     result = await _run(ctx, codec, registry, client);
     return result;
   } catch (err) {
-    ctx.meta.errors.push({ stage: 'pipeline', error: err.message });
+    ctx.meta.errors.push({ stage: 'pipeline', error: errorMessage(err) });
     throw err;
   } finally {
     recordRequest(ctx, performance.now() - start, result?.seatbid?.length > 0);
@@ -93,7 +94,7 @@ async function runDecide(stage, ctx, hooks, trace) {
       result = await handler(ctx);
     } catch (err) {
       trace.handlers.push(label);
-      ctx.meta.errors.push({ stage, handler: label, error: err.message });
+      ctx.meta.errors.push({ stage, handler: label, error: errorMessage(err) });
       ctx.meta.blockedBy = stage;
       ctx.meta.blockLabel ??= label;
       return null;
@@ -120,7 +121,7 @@ function runObserve(stage, ctx, hooks, trace) {
         pending.catch(() => recordObserverError(ctx, stage, label));
       }
     } catch (err) {
-      ctx.meta.errors.push({ stage, handler: label, error: err.message });
+      ctx.meta.errors.push({ stage, handler: label, error: errorMessage(err) });
     }
   }
 }

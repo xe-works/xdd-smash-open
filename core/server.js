@@ -2,6 +2,7 @@ import http from 'node:http';
 import { unlinkSync, chmodSync } from 'node:fs';
 import { pipeline } from './pipeline.js';
 import { registry as metricsRegistry } from './metrics.js';
+import { errorMessage } from './utils.js';
 import { gunzipSync } from 'node:zlib';
 
 // The server is a thin dispatcher over the route table (core/router.js). Core
@@ -29,9 +30,9 @@ export function createServer(router, config) {
       await match.handler(req, res, match.params);
     } catch (err) {
       if (!res.headersSent) {
-        const status = err.status ?? 500;
+        const status = err?.status ?? 500;
         res.writeHead(status, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: err.message }));
+        res.end(JSON.stringify({ error: errorMessage(err) }));
       }
     }
   });
@@ -94,9 +95,9 @@ export function registerCoreRoutes(router, registry, config) {
     try {
       result = await pipeline(req, body, registry);
     } catch (err) {
-      const status = err.status ?? 500;
+      const status = err?.status ?? 500;
       res.writeHead(status, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: err.message }));
+      res.end(JSON.stringify({ error: errorMessage(err) }));
       return;
     }
 

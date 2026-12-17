@@ -37,3 +37,8 @@ export function setPath(obj, path, value) {
   }
   cur[parts[parts.length - 1]] = value;
 }
+
+// A hook may throw anything, including null or a string.
+export function errorMessage(err) {
+  return typeof err?.message === 'string' ? err.message : String(err);
+}

@@ -119,6 +119,16 @@ test('falls back to 500 for a handler that throws without a status', async () =>
   });
 });
 
+test('answers 500 for a handler that throws null', async () => {
+  await withServer(router => {
+    router.add('GET', '/boom', () => { throw null; });
+  }, async request => {
+    const res = await request({ method: 'GET', path: '/boom' });
+    assert.equal(res.status, 500);
+    assert.deepEqual(JSON.parse(res.body), { error: 'null' });
+  });
+});
+
 test('serves /metrics openly when no token is configured', async () => {
   await withServer((router, config) => {
     registerCoreRoutes(router, createRegistry(), config);
