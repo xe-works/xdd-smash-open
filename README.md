@@ -1,114 +1,132 @@
 # xdd-smash
 
-Own your RTB stack.
-
-White-label vendors put your logo on their black box. You do not have access to the code, 
-so you cannot verify what happens to your requests, and when something goes wrong, 
-it goes wrong under your name, with your partners. Anything you need changed goes 
-into someone else's roadmap, behind someone else's customers.
-
-xdd-smash is another way: an open framework you run yourself.
-
-RTB has parts that are genuinely hard, and the framework absorbs them, so 
-that building on it stays cheap: a feature is a function that takes a bid request 
-and returns it. Two runtime dependencies, no build step, plain ES modules on Node 22. 
-Small enough for one developer to own. 
-
----
-
-## What it is
-
-A proxy RTB bidder. It sits between your ad management platform and your demand, runs a
-pipeline on every bid request, and returns the result.
-
-```
-SSP / SDK / etc -> ad management platform (e.g. Xeworks) -> xdd-smash -> DSP / demand
-```
-
-It comes integrated with [Xeworks](https://xe.works), an ad management platform.
-Nothing in `core/` is tied to Xeworks, so it can sit behind something else, but
-the general guide for doing that is not written yet:
-[#25](https://github.com/xe-works/xdd-smash-open/issues/25).
-
-`core/` is the framework and stays deliberately small. The features here are the
-ones a working bidder needs, plus reference implementations to copy from when
-writing your own, and we keep adding to that free set.
-
-### Audiences
-
-The xdd-smash framework is the same wherever it sits in a request. What changes 
-is what you would use it for. 
-
-* [Ad Network](docs/audiences/ad-network.md) 
-* [Curator](docs/audiences/curator.md) 
-* [Performance Network](docs/audiences/performance-network.md) 
-* [Publisher](docs/audiences/publisher.md) 
-* [SSP](docs/audiences/ssp.md) 
-
-### Latency
-
-Pipeline overhead depends on the deployment. On the deployments we run it is
-about 0.5 ms, measured from Xeworks. For an independent deployment it depends on
-your topology and where the boxes sit, so ask us and we will work it out with you.
-
----
-
-## Getting started
-
-Not written yet. Getting from a clone to a bid response should take minutes, and
-today it does not, see [#6](https://github.com/xe-works/xdd-smash-open/issues/6).
-Help is welcome there; it is the first thing anyone tries.
-
-Node 22 or newer, and the reference for the request shape is
-[docs/framework.md](docs/framework.md).
-
-Setup touches your supply, your demand and your infrastructure. 
-If something does not line up, open an issue for your case.
-
----
-
-## For developers
-
-Every bid request runs through four stages. A hook is a function bound to one of
-them: it receives the request context, changes it, and returns it.
-
-```
-supply source  -->  prebid-ssp  -->  prebid-dsp  -->  DSP
-                                                       |
-supply source  <--  postbid-ssp <--  postbid-dsp  <----+
-```
-
-| Stage | When it runs | Typical use |
-|---|---|---|
-| `prebid-ssp` | request arrived, before the DSP request is built | validate supply, block bad traffic |
-| `prebid-dsp` | before the DSP request goes out | enrich, add DSP fields and auth |
-| `postbid-dsp` | the DSP responded | validate and filter bids |
-| `postbid-ssp` | before the response goes back | final filtering, creative wrapping |
-
-The context is the bid request already normalised into one shape, whatever the
-caller sent:
+**Making programmatic programmable.** An open-source proxy bidder you run next to
+your ad platform. Every bid request passes through your code on its way to the
+DSP and back.
 
 ```js
-// features/my-feature/prebid-dsp.js
+// features/injector/dsp/_/prebid-dsp.js    runs for every DSP
 export default function(ctx) {
-  if (ctx.impression.isVideo && ctx.privacy.gdpr === 1 && !ctx.privacy.consent) {
-    return null;                              // no-bid, the request stops here
-  }
+  if (ctx.privacy.gdpr === 1 && !ctx.privacy.consent) return null;   // no-bid
 
-  ctx.set('imp.ext.bidder', { placement: ctx.dsp.params.placementId });
-  ctx.header('Authorization', `Bearer ${token}`);
-
-  return ctx;                                 // continue to the DSP
+  ctx.set('imp.bidfloor', Math.max(ctx.impression.floor, 0.5));      // never sell under $0.50
+  return ctx;                                                        // on to the DSP
 }
 ```
 
-`ctx.set()` queues a patch on the outbound body rather than mutating the request
-you were handed, and `imp.*` paths broadcast to every impression. A no-bid is a
-real response body with an empty `seatbid`, never a null body and never a 204.
+Save that file and restart. Every DSP request now carries your floor, and
+requests without consent stop before they cost you a DSP call. That is the whole
+deployment of a traffic rule.
 
-A **feature** is a directory under `features/`. Its `index.js` declares the
-stages it binds to, and every such directory is loaded at startup, so adding a
-feature is adding a directory with no wiring anywhere else:
+```
+SSP / SDK -> ad management platform (e.g. Xeworks) -> xdd-smash -> DSP
+```
+
+## Why run it
+
+- **Change traffic logic the same day.** Enrichment, filtering, floors, pricing
+  and creative wrapping are functions in your repository, not tickets in a
+  vendor's backlog.
+- **It carries real load.** 100,000+ requests per second in production on a
+  handful of servers, with under 1 ms added at p99 by in-memory features.
+- **You can see what it did.** Every response names the hooks that ran, the
+  total time and the DSP's share of it. Turn on `dsp-trace` and you get the
+  exact request the DSP received and its raw answer.
+- **Test on live traffic before you commit.** `ab-testing` splits traffic and
+  changes any feature's settings per request, so a change proves itself on a
+  share of traffic first.
+- **Small enough to read.** The core is about 1,600 lines in 25 files, with two
+  runtime dependencies (`redis`, `prom-client`), no build step and plain ES
+  modules on Node 22.
+- **Yours.** Apache 2.0. What you build on it stays private if you want it to.
+
+What it is used for depends on where you sit:
+[ad network](docs/audiences/ad-network.md) ·
+[curator](docs/audiences/curator.md) ·
+[performance network](docs/audiences/performance-network.md) ·
+[publisher](docs/audiences/publisher.md) ·
+[SSP](docs/audiences/ssp.md).
+
+## Try it in two minutes
+
+Node 22 or newer.
+
+```sh
+git clone https://github.com/xe-works/xdd-smash-open.git && cd xdd-smash-open
+npm ci && npm start                          # listens on :3001
+```
+
+In a second terminal, start a stand-in DSP that always bids $1.50:
+
+```sh
+node -e 'require("http").createServer((q,s)=>{let b="";q.on("data",c=>b+=c).on("end",()=>{const r=JSON.parse(b);s.end(JSON.stringify({id:r.id,seatbid:[{bid:[{id:"1",impid:r.imp[0].id,price:1.5,adm:"<b>ad</b>"}]}]}))})}).listen(4000)'
+```
+
+In a third, send an OpenRTB 2.5 request. The `X-Smash-Protocol` header and the
+`ext.smash` block, which says where the DSP is, are all that make it a smash
+request:
+
+```sh
+curl -s http://localhost:3001/ \
+  -H 'Content-Type: application/json' \
+  -H 'X-Smash-Protocol: openrtb/2.5' \
+  -d '{
+    "id": "1", "tmax": 300,
+    "imp": [{
+      "id": "1", "bidfloor": 0.1, "banner": { "w": 300, "h": 250 },
+      "ext": { "smash": {
+        "dsp": { "id": "1", "endpointId": "1",
+                 "destination": { "url": "http://localhost:4000/bid" } },
+        "ssp": { "id": "1" }
+      } }
+    }]
+  }'
+```
+
+You get the bid back, plus `ext.smash` with the stages and hooks that ran.
+A valid request always gets HTTP 200: the DSP's bids, or an empty `seatbid`
+when there is nothing to return. `ext.smash` is removed from the request before
+it reaches the DSP.
+
+The full request shape is in [docs/framework.md](docs/framework.md).
+
+## How you build on it
+
+Every request runs through four stages. A hook is a function bound to one of
+them: it receives the request context, changes it, and returns it.
+
+```
+caller  -->  prebid-ssp  -->  prebid-dsp  -->  DSP
+                                                |
+caller  <--  postbid-ssp  <--  postbid-dsp  <---+
+```
+
+| Stage | When it runs | Use it to |
+|---|---|---|
+| `prebid-ssp` | request arrived | validate supply, block bad traffic |
+| `prebid-dsp` | before the DSP request goes out | enrich, add DSP fields and auth |
+| `postbid-dsp` | the DSP returned bids | validate and filter bids |
+| `postbid-ssp` | before the response goes back | final filtering, creative wrapping |
+
+A hook either **decides** or **observes**. A decide hook can stop the request by
+returning `null`. An observer only watches: the pipeline does not wait for it,
+and its failure never blocks a request or changes a bid. That keeps logging and
+tracing I/O off the bid path.
+
+The context is the bid request normalised into one shape, whatever the caller
+sent: `ctx.impression`, `ctx.device`, `ctx.user`, `ctx.privacy`, `ctx.dsp`,
+`ctx.ssp`. `ctx.set()` queues a patch on the outbound request, and `imp.*` paths
+apply to every impression.
+
+There are two ways to add code:
+
+- **An adapter** is one file under `features/injector/`. The file name is the
+  registration: `dsp/appnexus/prebid-dsp.js` runs for one bidder,
+  `dsp/_/seat-123.prebid-dsp.js` for one seat on any bidder, `dsp/_/prebid-dsp.js`
+  for every DSP.
+- **A feature** is a directory under `features/` with its own config, state and
+  tests. Its `index.js` registers the hooks, and every such directory is loaded
+  at startup:
 
 ```js
 // features/my-feature/index.js
@@ -120,46 +138,87 @@ export function register(registry) {
 }
 ```
 
-The `null` is the target: pass one to scope the hook to a bidder or a seat, and
-targets order execution from least to most specific. The returned descriptor is
-what the startup banner prints. DSP and SSP adapters usually skip all of this:
-drop `dsp/<bidder>/prebid-dsp.js` into `features/injector/` and the filename is
-the registration.
+## What ships with it
 
-Features come in two kinds, and the difference is what can fail:
+Working features to use or to copy from:
 
-- **Stateless** — no external dependencies, so anything that throws
-  is a bug in your own code.
-- **Stateful** — depends on Redis, a database, something over the network.
-  Must be fail-open: if the dependency is unreachable, return `ctx`.
-  Done right, no bid is ever lost to infrastructure.
+| Feature | What it does |
+|---|---|
+| `injector` | per-DSP and per-SSP adapters loaded from files |
+| `user-dedup` | drops repeat requests for a device within a time window (Redis) |
+| `ab-testing` | splits traffic and changes any feature's config per request |
+| `geoedge-postbid` | wraps creatives with an ad-quality tag |
+| `impression-feedback` | reports rendered impressions back to your features |
+| `dsp-trace` | returns the exact DSP request and raw response to the caller, off by default |
 
-Failing open is on you, not on the framework — nothing is caught silently 
-on your behalf. If a hook throws, the error is recorded in `ctx.meta.errors` 
-and the request ends as a no-bid. So catch what you expect to fail, 
-leave a note in `ctx.meta.warnings` and return `ctx`. 
+Prometheus metrics are built in: requests by outcome, pipeline overhead, DSP
+latency, blocks by stage. See [docs/metrics.md](docs/metrics.md).
 
----
+## Running it in production
 
-## Your features stay yours
+How we run it, and what to expect:
 
-Apache 2.0 does not require you to publish anything you build on it. 
-You work in a private fork of this repository: the features that are your 
-competitive edge live there, closed and owned by you, and they come back 
-here only if you decide to contribute them.
+- **Processes.** One Node process per CPU core, each on its own port (`PORT`)
+  or unix socket (`SOCKET`), with nginx in front. Processes share nothing, so
+  you scale by adding processes and servers.
+- **Latency.** In-memory features add under 1 ms at p99. A feature that reads
+  Redis on every request adds about 2 ms at p50. Your numbers depend on your
+  features and on where the servers sit relative to the caller and the DSPs.
+- **Roll out gradually.** It is one HTTP hop, so the calling platform decides
+  which DSPs go through it and can send a share of their traffic first.
+- **Fail open.** A feature that needs Redis or another service must return
+  `ctx` when the dependency is slow, so the request goes on without its data.
+  When a cluster runs hot, external calls are the first thing to time out, and
+  this is the difference between a slower feature and lost bids. It is your
+  code's job: the framework does not hide a failure from you.
+- **A broken hook costs one request.** If a decide hook throws, the error is
+  recorded in `ctx.meta.errors` and that request ends as a no-bid. The process
+  keeps serving.
 
-The framework runs without us. You can bring us into that fork under contract 
-for code review, custom feature development, deployment, hosting, 
-or a second opinion on an integration. Write to dima@xe.works.
+Not there yet: a written deployment guide, and a guide for platforms other than
+Xeworks ([#25](https://github.com/xe-works/xdd-smash-open/issues/25)). Smash
+ships integrated with [Xeworks](https://xe.works); nothing in `core/` depends on
+it.
 
-### Docs
+## Before you expose it
 
-- [docs/framework.md](docs/framework.md) — hooks, the injector, building features
-- [docs/metrics.md](docs/metrics.md) — Prometheus, Grafana
-- [docs/deployment.md](docs/deployment.md) — deploying to production
-- [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute, and how review works
+Smash trusts its caller. The bid endpoint has no authentication, and the caller
+names the DSP URL the request goes to.
 
-Questions and bug reports: [open an issue](https://github.com/xe-works/xdd-smash-open/issues).
+- Run it on a private network, or allow only your own callers at the firewall.
+- Do not expose the bid endpoint to the internet.
+- Set `metricsToken`, or `/metrics` is open.
+
+Declared callers and an allowlist of DSP destinations are in progress:
+[#57](https://github.com/xe-works/xdd-smash-open/issues/57).
+
+## Keep your edge private
+
+Apache 2.0 does not ask you to publish anything. Keep a private copy and pull
+updates from here:
+
+```sh
+git clone https://github.com/xe-works/xdd-smash-open.git my-smash && cd my-smash
+git remote rename origin upstream
+git remote add origin git@github.com:<you>/my-smash.git      # your private repository
+git push -u origin main
+
+git fetch upstream && git merge upstream/main                # later, to update
+```
+
+Write your code in `features/` and leave `core/` alone, and updates merge
+cleanly.
+
+## Docs and help
+
+- [docs/framework.md](docs/framework.md): stages, hooks, the context, building features
+- [docs/metrics.md](docs/metrics.md): Prometheus metrics
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to contribute, and how review works
+
+Questions and bugs: [open an issue](https://github.com/xe-works/xdd-smash-open/issues).
+
+The framework runs without us. If you want a hand with code review, custom
+features, deployment or hosting, write to dima@xe.works.
 
 ## License
 
