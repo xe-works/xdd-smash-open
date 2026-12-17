@@ -119,6 +119,17 @@ test('catches handler errors and records them in meta.errors', async () => {
   assert.equal(capturedCtx.meta.errors[0].error, 'boom');
 });
 
+test('a decide hook that throws null is a no-bid, not a crash', async () => {
+  let capturedCtx;
+  const registry = createRegistry();
+  registry.register('prebid-ssp', null, ctx => { capturedCtx = ctx; return ctx; }, 'passthrough');
+  registry.register('prebid-dsp', null, () => { throw null; }, 'thrower');
+  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  await pipeline(makeReq(), makeBidRequest(), registry, client);
+  assert.equal(capturedCtx.meta.blockedBy, 'prebid-dsp');
+  assert.equal(capturedCtx.meta.errors[0].error, 'null');
+});
+
 test('throws ProtocolError on missing protocol header', async () => {
   const registry = createRegistry();
   const client = makeClient({ status: 'ok', body: makeDspResponse() });
@@ -468,6 +479,16 @@ describe('hook types in runChain', () => {
     const { registry: metrics } = await import('../core/metrics.js');
     const errors = await metrics.getSingleMetricAsString('smash_observer_errors_total');
     assert.match(errors, /stage="on-dsp-response",handler="rejecting-watch"} 1/);
+  });
+
+  test('an observer that throws undefined is recorded and does not block', async () => {
+    const registry = createRegistry();
+    registry.register('on-dsp-response', null, () => { throw undefined; }, 'watch', OBSERVE);
+    const after = spyOn(registry, 'on-dsp-response', OBSERVE);
+    const result = await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient(DSP_OK));
+    assert.equal(result.seatbid[0].bid[0].price, 1.5);
+    assert.deepEqual(result.ext.smash.errors, [{ stage: 'on-dsp-response', handler: 'watch', error: 'undefined' }]);
+    assert.equal(after.length, 1, 'the observers after it still run');
   });
 
   test('a decide hook that throws blocks, and the observers still run', async () => {
