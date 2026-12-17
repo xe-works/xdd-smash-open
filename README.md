@@ -35,9 +35,9 @@ SSP / SDK -> ad management platform (e.g. Xeworks) -> xdd-smash -> DSP
 - **Test on live traffic before you commit.** `ab-testing` splits traffic and
   changes any feature's settings per request, so a change proves itself on a
   share of traffic first.
-- **Small enough to read.** The core is about 1,600 lines in 25 files, with two
-  runtime dependencies (`redis`, `prom-client`), no build step and plain ES
-  modules on Node 22.
+- **Small enough to read.** The core is about 1,600 lines in 25 files, with one
+  runtime dependency (`prom-client`), no build step and plain ES modules on
+  Node 22.
 - **Yours.** Apache 2.0. What you build on it stays private if you want it to.
 
 What it is used for depends on where you sit:
