@@ -1,6 +1,6 @@
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRegistry } from '../core/registry.js';
+import { createRegistry, HOOK_TYPE } from '../core/registry.js';
 
 test('throws on unknown stage', () => {
   const reg = createRegistry();
@@ -223,4 +223,70 @@ test('two-sided: SSP+DSP intersection scores higher than DSP-only', () => {
 
   assert.equal(resolved[0], dspOnly);
   assert.equal(resolved[1], dspAndSsp);
+});
+
+describe('hook types', () => {
+  const ANY = { dsp: { id: '333', knownBidder: 'triplelift', endpointId: null }, ssp: null };
+  const labels = list => list.map(h => h.label);
+
+  test('on-dsp-response is a stage', () => {
+    const reg = createRegistry();
+    const hook = ctx => ctx;
+    reg.register('on-dsp-response', null, hook, 'x');
+    assert.deepEqual(reg.resolve('on-dsp-response', ANY), [hook]);
+  });
+
+  test('a hook decides unless registered as an observer', () => {
+    const reg = createRegistry();
+    const hook = ctx => ctx;
+    reg.register('prebid-dsp', null, hook, 'x');
+    assert.deepEqual(reg.resolve('prebid-dsp', ANY, HOOK_TYPE.DECIDE), [hook]);
+    assert.deepEqual(reg.resolve('prebid-dsp', ANY, HOOK_TYPE.OBSERVE), []);
+  });
+
+  test('throws on unknown hook type', () => {
+    const reg = createRegistry();
+    assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { type: 5 }), /Unknown hook type "5"/);
+    assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { type: 'observe' }), /Unknown hook type/);
+  });
+
+  test('with a type: only hooks of that type, least-specific first', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', { dsp: { knownBidder: 'triplelift' } }, ctx => ctx, 'obs-specific', { type: HOOK_TYPE.OBSERVE });
+    reg.register('prebid-dsp', null, ctx => ctx, 'decide');
+    reg.register('prebid-dsp', null, ctx => ctx, 'obs-global', { type: HOOK_TYPE.OBSERVE });
+
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY, HOOK_TYPE.OBSERVE)), ['obs-global', 'obs-specific']);
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY, HOOK_TYPE.DECIDE)), ['decide']);
+  });
+
+  test('without a type: decide hooks before observers, whatever the registration order', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', null, ctx => ctx, 'obs-global', { type: HOOK_TYPE.OBSERVE });
+    reg.register('prebid-dsp', { dsp: { knownBidder: 'triplelift' } }, ctx => ctx, 'dec-specific');
+    reg.register('prebid-dsp', { dsp: { knownBidder: 'triplelift' } }, ctx => ctx, 'obs-specific', { type: HOOK_TYPE.OBSERVE });
+    reg.register('prebid-dsp', null, ctx => ctx, 'dec-global');
+
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['dec-global', 'dec-specific', 'obs-global', 'obs-specific']);
+    assert.equal(reg.resolve('prebid-dsp', ANY).length, 4);
+  });
+
+  test('hooks of one type and specificity keep registration order', () => {
+    const reg = createRegistry();
+    for (const label of ['a', 'b', 'c']) reg.register('prebid-dsp', null, ctx => ctx, label, { type: HOOK_TYPE.OBSERVE });
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY, HOOK_TYPE.OBSERVE)), ['a', 'b', 'c']);
+  });
+
+  test('observers are filtered by target like decide hooks', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', { dsp: { knownBidder: 'appnexus' } }, ctx => ctx, 'other', { type: HOOK_TYPE.OBSERVE });
+    assert.deepEqual(reg.resolve('prebid-dsp', ANY, HOOK_TYPE.OBSERVE), []);
+  });
+
+  test('resolveLabeled returns handler and label only', () => {
+    const reg = createRegistry();
+    const hook = ctx => ctx;
+    reg.register('prebid-dsp', null, hook, 'x', { type: HOOK_TYPE.OBSERVE });
+    assert.deepEqual(reg.resolveLabeled('prebid-dsp', ANY), [{ handler: hook, label: 'x' }]);
+  });
 });

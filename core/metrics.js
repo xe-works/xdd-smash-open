@@ -40,6 +40,17 @@ const blocksTotal = new Counter({
   registers: [registry],
 });
 
+const observerErrorsTotal = new Counter({
+  name: 'smash_observer_errors_total',
+  help: 'Observer hooks whose returned promise rejected',
+  labelNames: ['client', 'stage', 'handler'],
+  registers: [registry],
+});
+
+export function recordObserverError(ctx, stage, handler) {
+  observerErrorsTotal.inc({ client: ctx.ext?.client ?? 'unknown', stage, handler });
+}
+
 // Called by pipeline after every request — features do not call this directly.
 export function recordRequest(ctx, durationMs, hasBid = false) {
   const endpointId = ctx.dsp.endpointId ?? ctx.dsp.id ?? 'unknown';

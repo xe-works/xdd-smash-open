@@ -1,7 +1,8 @@
 import { detectCodec } from './protocol/detect.js';
 import { readSignal } from './signal.js';
 import { createClient } from './client.js';
-import { recordRequest } from './metrics.js';
+import { recordObserverError, recordRequest } from './metrics.js';
+import { HOOK_TYPE } from './registry.js';
 import { performance } from 'node:perf_hooks';
 
 const _defaultClient = createClient();
@@ -52,10 +53,15 @@ async function _run(ctx, codec, registry, client) {
     const dspStart = performance.now();
     const result = await client.request(dspReq, Math.max(0, ctx.meta.tmax - _overheadMs));
 
-    ctx.meta.dsp.latency = performance.now() - dspStart;
-    ctx.meta.dsp.status = result.status;
-    ctx.meta.dsp.code = result.code ?? null;
+    ctx.meta.dsp = {
+      latency: performance.now() - dspStart,
+      status: result.status,
+      code: result.code ?? null,
+    };
+    ctx.io.dspRequest = dspReq;
+    ctx.io.dspResponse = result.headers ? { headers: result.headers, raw: result.raw ?? null } : null;
 
+    if (await runChain('on-dsp-response', ctx, registry) === null) return codec.buildNoResponse(ctx);
     if (result.status !== 'ok') return codec.buildNoResponse(ctx);
 
     ctx._rawDspResponse = result.body;
@@ -72,11 +78,16 @@ async function _run(ctx, codec, registry, client) {
 }
 
 async function runChain(stage, ctx, registry) {
-  const entries = registry.resolveLabeled(stage, ctx);
   const trace = { stage, handlers: [] };
   ctx.meta.pipeline.push(trace);
 
-  for (const { handler, label } of entries) {
+  const result = await runDecide(stage, ctx, registry.resolveLabeled(stage, ctx, HOOK_TYPE.DECIDE), trace);
+  runObserve(stage, ctx, registry.resolveLabeled(stage, ctx, HOOK_TYPE.OBSERVE), trace);
+  return result;
+}
+
+async function runDecide(stage, ctx, hooks, trace) {
+  for (const { handler, label } of hooks) {
     let result;
     try {
       result = await handler(ctx);
@@ -98,4 +109,18 @@ async function runChain(stage, ctx, registry) {
   }
 
   return ctx;
+}
+
+function runObserve(stage, ctx, hooks, trace) {
+  for (const { handler, label } of hooks) {
+    trace.handlers.push(label);
+    try {
+      const pending = handler(ctx);
+      if (typeof pending?.then === 'function') {
+        pending.catch(() => recordObserverError(ctx, stage, label));
+      }
+    } catch (err) {
+      ctx.meta.errors.push({ stage, handler: label, error: err.message });
+    }
+  }
 }
