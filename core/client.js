@@ -45,7 +45,9 @@ export function createClient() {
         }
 
         const chunks = [];
-        res.on('data', chunk => chunks.push(chunk));
+        res.on('data', (chunk) => {
+          if (!done) chunks.push(chunk);
+        });
         res.on('end', () => {
           if (done) return;
           clearTimeout(timer);
