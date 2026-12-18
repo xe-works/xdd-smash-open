@@ -22,7 +22,7 @@ export function assertHook(fn, label) {
 //
 // parseRequest  (body: object, signal: Signal) → BidContext
 // buildRequest  (ctx: BidContext)              → DspRequest
-// parseResponse (body: object)                 → BidResponse[] | null
+// parseResponse (result: ClientResult)         → { status, code, bids: BidResponse[] | null }
 // buildResponse (ctx: BidContext)              → object | null
 
 export function assertCodec(codec, label) {
@@ -76,19 +76,28 @@ export function assertCreative(creative, label) {
 }
 
 //
-// Returned by client.request(). Pipeline reads .status to decide next step.
+// Returned by client.request(): what happened over HTTP, nothing about the protocol.
+// codec.parseResponse() turns it into the outcome of the DSP call.
+// A hook can supply one instead of the DSP call: ctx._storedResponse.
 //
-// { status: 'ok',        body: object           }
-// { status: 'no-bid'                            }
-// { status: 'timeout'                           }
-// { status: 'dsp-error', code: number           }
-// { status: 'error',     message: string        }
+// { code: number, headers: object, response: string | null }   a response came, any HTTP status, the body as received
+// { failure: 'timeout' }                                       no response in time
+// { failure: 'error', message: string }                        no response: the connection failed
 
-export const CLIENT_STATUS = {
+export const CLIENT_FAILURE = {
+  TIMEOUT: 'timeout',
+  ERROR: 'error',
+};
+
+//
+// The outcome of the DSP call: ctx.meta.dsp.status, returned to the caller in ext.smash.dsp.
+// A client failure is the outcome as is.
+//
+export const DSP_STATUS = {
   OK: 'ok',
   NO_BID: 'no-bid',
-  TIMEOUT: 'timeout',
   DSP_ERROR: 'dsp-error',
+  TIMEOUT: 'timeout',
   ERROR: 'error',
 };
 

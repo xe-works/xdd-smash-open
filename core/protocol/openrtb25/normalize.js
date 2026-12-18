@@ -1,11 +1,45 @@
 import { performance } from 'node:perf_hooks';
 import { BidResponse } from '../../BidResponse.js';
 import { setPath } from '../../utils.js';
+import { DSP_STATUS } from '../../interfaces.js';
+
+// What the client got from the DSP → the outcome of the call and the bids.
+// OpenRTB: a 204 or a 200 without bids is a no-bid.
+export function parseResponse({failure, code, response}) {
+  if (failure) {
+    return { status: failure, code: null, bids: null };
+  }
+  if (code === 204) {
+    return { status: DSP_STATUS.NO_BID, code, bids: null };
+  }
+  if (code !== 200) {
+    return { status: DSP_STATUS.DSP_ERROR, code, bids: null };
+  }
+
+  const body = parseJson(response);
+  if (!body) {
+    return { status: DSP_STATUS.DSP_ERROR, code, bids: null };
+  }
+
+  const bids = parseBids(body);
+  if (!bids) {
+    return { status: DSP_STATUS.NO_BID, code, bids: null };
+  }
+
+  return { status: DSP_STATUS.OK, code, bids };
+}
+
+function parseJson(raw) {
+  try {
+    const body = JSON.parse(raw);
+    return body && typeof body === 'object' ? body : null;
+  } catch {
+    return null;
+  }
+}
 
 // DSP OpenRTB 2.5 response → BidResponse[]
-export function parseResponse(body) {
-  if (!body) return null;
-
+function parseBids(body) {
   const seatbid = body.seatbid;
   if (!Array.isArray(seatbid) || seatbid.length === 0) return null;
 
@@ -49,12 +83,12 @@ export function buildNoResponse(ctx) {
   };
 }
 
-// BidContext → OpenRTB 2.5 response body (proxy: clone + patches).
+// BidContext → OpenRTB 2.5 response body (proxy: the DSP body as received + patches).
 export function buildResponse(ctx) {
   if (!ctx.responses.length) return null;
-  if (!ctx._rawDspResponse) return null;
 
-  const body = structuredClone(ctx._rawDspResponse);
+  const body = parseJson(ctx.io.dspResponse?.raw);
+  if (!body) return null;
 
   const included = new Set(ctx.responses.map(r => `${r._seatIndex}:${r._bidIndex}`));
 

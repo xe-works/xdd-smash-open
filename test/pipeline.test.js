@@ -35,13 +35,19 @@ function makeClient(result) {
   return { request: async () => result };
 }
 
+function dspAnswer(body, headers = {}) {
+  return { code: 200, headers, response: JSON.stringify(body) };
+}
+
+const DSP_NO_CONTENT = { code: 204, headers: {}, response: null };
+
 function isNoBid(result) {
   return Array.isArray(result?.seatbid) && result.seatbid.length === 0;
 }
 
 test('returns bid response on success', async () => {
   const registry = createRegistry();
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(result);
   assert.equal(result.seatbid[0].bid[0].price, 1.5);
@@ -49,7 +55,7 @@ test('returns bid response on success', async () => {
 
 test('response has ext.smash meta', async () => {
   const registry = createRegistry();
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(result.ext?.smash?.requestId);
   assert.equal(result.ext.smash.dsp.status, 'ok');
@@ -57,7 +63,7 @@ test('response has ext.smash meta', async () => {
 
 test('ext.smash has elapsed and pipeline on success', async () => {
   const registry = createRegistry();
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(result.ext.smash.elapsed >= 0);
   assert.ok(Array.isArray(result.ext.smash.pipeline));
@@ -65,7 +71,7 @@ test('ext.smash has elapsed and pipeline on success', async () => {
 
 test('no-bid on DSP no-bid: seatbid empty + ext.smash', async () => {
   const registry = createRegistry();
-  const client = makeClient({ status: 'no-bid' });
+  const client = makeClient(DSP_NO_CONTENT);
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(isNoBid(result));
   assert.ok(result.ext?.smash?.requestId);
@@ -74,16 +80,64 @@ test('no-bid on DSP no-bid: seatbid empty + ext.smash', async () => {
 
 test('no-bid on DSP timeout: dsp.status=timeout', async () => {
   const registry = createRegistry();
-  const client = makeClient({ status: 'timeout' });
+  const client = makeClient({ failure: 'timeout' });
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(isNoBid(result));
   assert.equal(result.ext.smash.dsp.status, 'timeout');
 });
 
+describe('a DSP 200 without bids', () => {
+  for (const [name, body] of [
+    ['an empty seatbid', { id: 'r1', seatbid: [] }],
+    ['no seatbid', { id: 'r1', nbr: 2 }],
+    ['bids without a price', { id: 'r1', seatbid: [{ bid: [{ id: 'b1', impid: 'i1' }] }] }],
+  ]) {
+    test(`is a no-bid with code 200: ${name}`, async () => {
+      const result = await pipeline(makeReq(), makeBidRequest(), createRegistry(), makeClient(dspAnswer(body)));
+      assert.ok(isNoBid(result));
+      assert.equal(result.ext.smash.dsp.status, 'no-bid');
+      assert.equal(result.ext.smash.dsp.code, 200);
+    });
+  }
+
+  test('a 204 is a no-bid with code 204', async () => {
+    const result = await pipeline(makeReq(), makeBidRequest(), createRegistry(), makeClient(DSP_NO_CONTENT));
+    assert.equal(result.ext.smash.dsp.status, 'no-bid');
+    assert.equal(result.ext.smash.dsp.code, 204);
+  });
+
+  test('a bid is ok with code 200', async () => {
+    const result = await pipeline(makeReq(), makeBidRequest(), createRegistry(), makeClient(dspAnswer(makeDspResponse())));
+    assert.equal(result.ext.smash.dsp.status, 'ok');
+    assert.equal(result.ext.smash.dsp.code, 200);
+  });
+
+  test('a bid a postbid hook dropped stays ok', async () => {
+    const registry = createRegistry();
+    registry.register('postbid-dsp', null, () => null, 'filter');
+    const result = await pipeline(makeReq(), makeBidRequest(), registry, makeClient(dspAnswer(makeDspResponse())));
+    assert.ok(isNoBid(result));
+    assert.equal(result.ext.smash.blockedBy, 'postbid-dsp');
+    assert.equal(result.ext.smash.dsp.status, 'ok');
+  });
+
+  test('is counted as no-bid in the DSP latency', async () => {
+    const { registry: metrics } = await import('../core/metrics.js');
+    const body = makeBidRequest();
+    body.imp[0].ext.smash.ext = { client: 'dsp-200-no-bid' };
+
+    await pipeline(makeReq(), body, createRegistry(), makeClient(dspAnswer({ id: 'r1', seatbid: [] })));
+
+    const latency = await metrics.getSingleMetricAsString('smash_dsp_latency_milliseconds');
+    assert.match(latency, /client="dsp-200-no-bid"[^}]*dsp_status="no-bid"/);
+    assert.doesNotMatch(latency, /client="dsp-200-no-bid"[^}]*dsp_status="ok"/);
+  });
+});
+
 test('no-bid when prebid-dsp hook blocks: blockedBy=prebid-dsp', async () => {
   const registry = createRegistry();
   registry.register('prebid-dsp', null, () => null, 'blocker');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(isNoBid(result));
   assert.equal(result.ext.smash.blockedBy, 'prebid-dsp');
@@ -92,7 +146,7 @@ test('no-bid when prebid-dsp hook blocks: blockedBy=prebid-dsp', async () => {
 test('no-bid when prebid-ssp blocks: blockedBy=prebid-ssp, no dsp field', async () => {
   const registry = createRegistry();
   registry.register('prebid-ssp', null, () => null, 'blocker');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(isNoBid(result));
   assert.equal(result.ext.smash.blockedBy, 'prebid-ssp');
@@ -103,7 +157,7 @@ test('records blockedBy when hook returns null', async () => {
   let capturedCtx;
   const registry = createRegistry();
   registry.register('prebid-ssp', null, ctx => { capturedCtx = ctx; return null; }, 'spy');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.equal(capturedCtx.meta.blockedBy, 'prebid-ssp');
 });
@@ -113,7 +167,7 @@ test('catches handler errors and records them in meta.errors', async () => {
   const registry = createRegistry();
   registry.register('prebid-ssp', null, ctx => { capturedCtx = ctx; return ctx; }, 'passthrough');
   registry.register('prebid-dsp', null, () => { throw new Error('boom'); }, 'thrower');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.equal(capturedCtx.meta.errors.length, 1);
   assert.equal(capturedCtx.meta.errors[0].error, 'boom');
@@ -124,7 +178,7 @@ test('a decide hook that throws null is a no-bid, not a crash', async () => {
   const registry = createRegistry();
   registry.register('prebid-ssp', null, ctx => { capturedCtx = ctx; return ctx; }, 'passthrough');
   registry.register('prebid-dsp', null, () => { throw null; }, 'thrower');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.equal(capturedCtx.meta.blockedBy, 'prebid-dsp');
   assert.equal(capturedCtx.meta.errors[0].error, 'null');
@@ -132,7 +186,7 @@ test('a decide hook that throws null is a no-bid, not a crash', async () => {
 
 test('throws ProtocolError on missing protocol header', async () => {
   const registry = createRegistry();
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   await assert.rejects(
     () => pipeline({ headers: {} }, makeBidRequest(), registry, client),
     { name: 'ProtocolError' },
@@ -150,7 +204,7 @@ test('prebid hook can modify request (set patches)', async () => {
   const client = {
     request: async ({ body }) => {
       capturedDspBody = body;
-      return { status: 'no-bid' };
+      return DSP_NO_CONTENT;
     },
   };
 
@@ -161,7 +215,7 @@ test('prebid hook can modify request (set patches)', async () => {
 test('pipeline trace records stages and handler labels', async () => {
   const registry = createRegistry();
   registry.register('prebid-dsp', null, ctx => ctx, 'my-hook');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
 
   const stages = result.ext.smash.pipeline.map(e => e.stage);
@@ -174,7 +228,7 @@ test('pipeline trace records stages and handler labels', async () => {
 test('pipeline trace records blocking handler label', async () => {
   const registry = createRegistry();
   registry.register('postbid-ssp', null, () => null, 'my-filter');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
 
   assert.ok(isNoBid(result));
@@ -186,7 +240,7 @@ test('pipeline trace records blocking handler label', async () => {
 test('no-bid response always has ext.smash.elapsed', async () => {
   const registry = createRegistry();
   registry.register('prebid-ssp', null, () => null, 'early-block');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(result.ext.smash.elapsed >= 0);
 });
@@ -196,9 +250,9 @@ test('no-bid response always has ext.smash.elapsed', async () => {
 test('storedResponse: DSP client is not called when hook sets ctx._storedResponse', async () => {
   const registry = createRegistry();
   let clientCalled = false;
-  const client = { request: async () => { clientCalled = true; return { status: 'ok', body: makeDspResponse() }; } };
+  const client = { request: async () => { clientCalled = true; return dspAnswer(makeDspResponse()); } };
   registry.register('prebid-dsp', null, ctx => {
-    ctx._storedResponse = makeDspResponse();
+    ctx._storedResponse = dspAnswer(makeDspResponse());
     ctx.responses = [];
     return ctx;
   }, 'stored-response-hook');
@@ -210,39 +264,40 @@ test('storedResponse: bid from _storedResponse is returned', async () => {
   const registry = createRegistry();
   const stored = { id: 'r1', seatbid: [{ seat: 'mock', bid: [{ id: 'b1', impid: 'i1', price: 5.0, adm: '<div>stored</div>', w: 300, h: 250 }] }], cur: 'USD' };
   registry.register('prebid-dsp', null, ctx => {
-    ctx._storedResponse = stored;
+    ctx._storedResponse = dspAnswer(stored);
     return ctx;
   }, 'stored-response-hook');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(result.seatbid?.length > 0);
   assert.equal(result.seatbid[0].bid[0].price, 5.0);
 });
 
-test('storedResponse: ctx._rawDspResponse is set to _storedResponse body', async () => {
+test('storedResponse: ctx.io.dspResponse holds the stored headers and body', async () => {
   const registry = createRegistry();
   const stored = makeDspResponse();
   let capturedCtx;
   registry.register('prebid-dsp', null, ctx => {
-    ctx._storedResponse = stored;
+    ctx._storedResponse = dspAnswer(stored, { 'x-stored': 'yes' });
     return ctx;
   }, 'stored-response-hook');
   registry.register('postbid-dsp', null, ctx => {
     capturedCtx = ctx;
     return ctx;
   }, 'spy');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   await pipeline(makeReq(), makeBidRequest(), registry, client);
-  assert.equal(capturedCtx._rawDspResponse, stored);
+  assert.deepEqual(capturedCtx.io.dspResponse, { headers: { 'x-stored': 'yes' }, raw: JSON.stringify(stored) });
+  assert.equal(capturedCtx.io.dspRequest, null);
 });
 
 test('storedResponse: postbid-dsp and postbid-ssp hooks run after stored response', async () => {
   const registry = createRegistry();
   const stages = [];
-  registry.register('prebid-dsp', null, ctx => { ctx._storedResponse = makeDspResponse(); return ctx; }, 'stored');
+  registry.register('prebid-dsp', null, ctx => { ctx._storedResponse = dspAnswer(makeDspResponse()); return ctx; }, 'stored');
   registry.register('postbid-dsp', null, ctx => { stages.push('postbid-dsp'); return ctx; }, 'spy-postbid-dsp');
   registry.register('postbid-ssp', null, ctx => { stages.push('postbid-ssp'); return ctx; }, 'spy-postbid-ssp');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(stages.includes('postbid-dsp'));
   assert.ok(stages.includes('postbid-ssp'));
@@ -250,9 +305,9 @@ test('storedResponse: postbid-dsp and postbid-ssp hooks run after stored respons
 
 test('storedResponse: postbid hook can block stored response', async () => {
   const registry = createRegistry();
-  registry.register('prebid-dsp', null, ctx => { ctx._storedResponse = makeDspResponse(); return ctx; }, 'stored');
+  registry.register('prebid-dsp', null, ctx => { ctx._storedResponse = dspAnswer(makeDspResponse()); return ctx; }, 'stored');
   registry.register('postbid-dsp', null, () => null, 'blocker');
-  const client = makeClient({ status: 'ok', body: makeDspResponse() });
+  const client = makeClient(dspAnswer(makeDspResponse()));
   const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
   assert.ok(isNoBid(result));
   assert.equal(result.ext.smash.blockedBy, 'postbid-dsp');
@@ -266,7 +321,7 @@ test('core metrics carry the client the caller named', async () => {
 
   const body = makeBidRequest();
   body.imp[0].ext.smash.ext = { client: 'acme' };
-  await pipeline(makeReq(), body, createRegistry(), makeClient({ status: 'ok', body: makeDspResponse() }));
+  await pipeline(makeReq(), body, createRegistry(), makeClient(dspAnswer(makeDspResponse())));
 
   const requests = await metrics.getSingleMetricAsString('smash_requests_total');
   assert.match(requests, /client="acme"/);
@@ -278,7 +333,7 @@ test('core metrics carry the client the caller named', async () => {
 test('a caller that names no client is counted, not dropped', async () => {
   const { registry: metrics } = await import('../core/metrics.js');
 
-  await pipeline(makeReq(), makeBidRequest(), createRegistry(), makeClient({ status: 'ok', body: makeDspResponse() }));
+  await pipeline(makeReq(), makeBidRequest(), createRegistry(), makeClient(dspAnswer(makeDspResponse())));
 
   const requests = await metrics.getSingleMetricAsString('smash_requests_total');
   assert.match(requests, /client="unknown"/, 'an older caller still shows up, under a name that says so');
@@ -297,7 +352,7 @@ function makeWireClient(result) {
   };
 }
 
-const DSP_OK = { status: 'ok', body: makeDspResponse(), headers: { 'x-dsp': 'yes' }, raw: JSON.stringify(makeDspResponse()) };
+const DSP_OK = dspAnswer(makeDspResponse(), { 'x-dsp': 'yes' });
 
 function spyOn(registry, stage, opts) {
   const seen = [];
@@ -315,21 +370,21 @@ describe('ctx.io: the DSP request and response as on the wire', () => {
     const { dspRequest, dspResponse } = seen[0].io;
     assert.equal(dspRequest.url, 'https://tlx.3lift.com');
     assert.equal(dspRequest.serialize(), client.sent[0], 'the same string the client wrote');
-    assert.deepEqual(dspResponse, { headers: { 'x-dsp': 'yes' }, raw: DSP_OK.raw });
+    assert.deepEqual(dspResponse, { headers: { 'x-dsp': 'yes' }, raw: DSP_OK.response });
   });
 
   test('io.dspResponse is null when no response came', async () => {
     const registry = createRegistry();
     const seen = spyOn(registry, 'on-dsp-response', OBSERVE);
-    await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient({ status: 'timeout' }));
+    await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient({ failure: 'timeout' }));
     assert.equal(seen[0].io.dspResponse, null);
     assert.ok(seen[0].io.dspRequest);
   });
 
-  test('io.dspResponse.raw is null when the body was not read', async () => {
+  test('io.dspResponse.raw is null when the DSP sent no body', async () => {
     const registry = createRegistry();
     const seen = spyOn(registry, 'on-dsp-response', OBSERVE);
-    await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient({ status: 'no-bid', headers: {} }));
+    await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient(DSP_NO_CONTENT));
     assert.deepEqual(seen[0].io.dspResponse, { headers: {}, raw: null });
   });
 
@@ -351,20 +406,20 @@ describe('ctx.io: the DSP request and response as on the wire', () => {
 });
 
 describe('on-dsp-response', () => {
-  for (const result of [
-    DSP_OK,
-    { status: 'ok', body: { id: 'r1', seatbid: [] }, headers: {}, raw: '{"id":"r1","seatbid":[]}' },
-    { status: 'no-bid', headers: {} },
-    { status: 'dsp-error', code: 500, headers: {} },
-    { status: 'timeout' },
-    { status: 'error', message: 'ECONNREFUSED' },
+  for (const [name, result, status] of [
+    ['bid', DSP_OK, 'ok'],
+    ['200 with empty seatbid', dspAnswer({ id: 'r1', seatbid: [] }), 'no-bid'],
+    ['204', DSP_NO_CONTENT, 'no-bid'],
+    ['500', { code: 500, headers: {}, response: 'boom' }, 'dsp-error'],
+    ['timeout', { failure: 'timeout' }, 'timeout'],
+    ['network error', { failure: 'error', message: 'ECONNREFUSED' }, 'error'],
   ]) {
-    test(`on-dsp-response runs on a DSP ${result.status}${result.body?.seatbid?.length === 0 ? ' with empty seatbid' : ''}`, async () => {
+    test(`on-dsp-response runs on a DSP ${name} and sees status ${status}`, async () => {
       const registry = createRegistry();
       const seen = spyOn(registry, 'on-dsp-response', OBSERVE);
       await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient(result));
       assert.equal(seen.length, 1);
-      assert.equal(seen[0].meta.dsp.status, result.status);
+      assert.equal(seen[0].meta.dsp.status, status);
     });
   }
 
@@ -387,7 +442,7 @@ describe('on-dsp-response', () => {
 
   test('on-dsp-response does not run on a stored response', async () => {
     const registry = createRegistry();
-    registry.register('prebid-dsp', null, ctx => { ctx._storedResponse = makeDspResponse(); return ctx; }, 'stored');
+    registry.register('prebid-dsp', null, ctx => { ctx._storedResponse = dspAnswer(makeDspResponse()); return ctx; }, 'stored');
     const seen = spyOn(registry, 'on-dsp-response', OBSERVE);
     await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient(DSP_OK));
     assert.equal(seen.length, 0);

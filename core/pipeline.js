@@ -43,9 +43,10 @@ async function _run(ctx, codec, registry, client) {
   }
 
   if (ctx._storedResponse) {
-    ctx._rawDspResponse = ctx._storedResponse;
+    const stored = ctx._storedResponse;
+    ctx.io.dspResponse = stored.failure ? null : { headers: stored.headers, raw: stored.response };
     if (!ctx.responses.length) {
-      const bids = codec.parseResponse(ctx._storedResponse);
+      const { bids } = codec.parseResponse(stored);
       if (!bids) return codec.buildNoResponse(ctx);
       ctx.responses = bids;
     }
@@ -54,20 +55,14 @@ async function _run(ctx, codec, registry, client) {
     const dspStart = performance.now();
     const result = await client.request(dspReq, Math.max(0, ctx.meta.tmax - _overheadMs));
 
-    ctx.meta.dsp = {
-      latency: performance.now() - dspStart,
-      status: result.status,
-      code: result.code ?? null,
-    };
+    const latency = performance.now() - dspStart;
+    const { status, code, bids } = codec.parseResponse(result);
+
+    ctx.meta.dsp = { latency, status, code };
     ctx.io.dspRequest = dspReq;
-    ctx.io.dspResponse = result.headers ? { headers: result.headers, raw: result.raw ?? null } : null;
+    ctx.io.dspResponse = result.failure ? null : { headers: result.headers, raw: result.response };
 
     if (await runChain('on-dsp-response', ctx, registry) === null) return codec.buildNoResponse(ctx);
-    if (result.status !== 'ok') return codec.buildNoResponse(ctx);
-
-    ctx._rawDspResponse = result.body;
-
-    const bids = codec.parseResponse(result.body);
     if (!bids) return codec.buildNoResponse(ctx);
     ctx.responses = bids;
   }

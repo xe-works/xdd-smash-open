@@ -172,7 +172,7 @@ export class BidContext {
     // to the caller: it holds auth headers and full bodies.
     this.io = {
       dspRequest: null, // the built request as sent ({ url, body, headers, serialize() }); null when the DSP was not called
-      dspResponse: null, // { headers, raw } when a response came; raw is null when its body was not read
+      dspResponse: null, // { headers, raw } when a response came, or from a stored response; raw is null when there was no body
     };
 
     this._raw = raw;

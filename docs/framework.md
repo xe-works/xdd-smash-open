@@ -197,16 +197,18 @@ ctx.content.cats
 ```js
 ctx.io.dspRequest       // the built request: { url, body, headers, serialize() }; null when the DSP was not called
 ctx.io.dspRequest.serialize()  // the body as sent, a string; built once, so reading it costs nothing
-ctx.io.dspResponse      // { headers, raw } when a response came; null on a timeout or network error
-ctx.io.dspResponse.raw  // the body as received, a string; null when it was not read (204, non-200)
+ctx.io.dspResponse      // { headers, raw } when a response came, or the one a stored response holds; null on a timeout or network error
+ctx.io.dspResponse.raw  // the body as received, a string, for any HTTP status; null when the DSP sent none (204)
 
-// the outcome of the call, also returned to the caller in ext.smash.dsp
-ctx.meta.dsp.status     // 'ok' | 'no-bid' | 'dsp-error' | 'timeout' | 'error'
-ctx.meta.dsp.code       // HTTP status on a dsp-error, otherwise null
+// the outcome of the call, read by the protocol codec, also returned to the caller in ext.smash.dsp
+ctx.meta.dsp.status     // 'ok' (at least one bid) | 'no-bid' (204, or 200 without bids) | 'dsp-error' (another HTTP status, or a 200 that is not a JSON object) | 'timeout' | 'error'
+ctx.meta.dsp.code       // the HTTP status when a response came, otherwise null
 ctx.meta.dsp.latency    // ms
 ```
 
 `dspRequest.headers` are the ones hooks set with `ctx.header()`; the client adds `Content-Type`, `Content-Length` and `Connection` when it sends.
+
+The client knows only HTTP: it gives the code, headers and body, or a failure: `timeout` or `error` (the connection failed), which is the outcome of the call as is. What that means for the protocol (a bid, a no-bid, an error) is decided by the codec in `parseResponse`. A hook that supplies a stored response puts the same client result in `ctx._storedResponse`; it fills `ctx.io.dspResponse` the same way. The response to the caller is built from `ctx.io.dspResponse.raw`.
 
 ### Modifying the outbound request (prebid-dsp)
 

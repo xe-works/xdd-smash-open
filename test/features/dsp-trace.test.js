@@ -35,7 +35,7 @@ function makeClient(result) {
   };
 }
 
-const OK = { status: 'ok', body: DSP_BODY, headers: { 'x-dsp': 'yes' }, raw: DSP_RAW };
+const OK = { code: 200, headers: { 'x-dsp': 'yes' }, response: DSP_RAW };
 
 function makeRegistry() {
   const registry = createRegistry();
@@ -73,7 +73,7 @@ describe('the trace', () => {
     assert.equal(result.seatbid[0].bid[0].price, 1.5);
     assert.deepEqual(traceOf(result), {
       request: { url: 'https://dsp.example/bid', raw: client.sent[0] },
-      response: { status: 'ok', code: null, raw: DSP_RAW },
+      response: { raw: DSP_RAW },
     });
   });
 
@@ -100,19 +100,20 @@ describe('the trace', () => {
     assert.equal(traceOf(result).response.raw, DSP_RAW);
   });
 
-  for (const [name, result, response] of [
-    ['an empty seatbid', { status: 'ok', body: { id: 'r1', seatbid: [] }, headers: {}, raw: '{"id":"r1","seatbid":[]}' }, { status: 'ok', code: null, raw: '{"id":"r1","seatbid":[]}' }],
-    ['a 204', { status: 'no-bid', headers: {} }, { status: 'no-bid', code: null, raw: null }],
-    ['a non-200', { status: 'dsp-error', code: 500, headers: {} }, { status: 'dsp-error', code: 500, raw: null }],
-    ['a timeout', { status: 'timeout' }, { status: 'timeout', code: null, raw: null }],
-    ['a network error', { status: 'error', message: 'ECONNREFUSED' }, { status: 'error', code: null, raw: null }],
+  for (const [name, result, raw, status] of [
+    ['an empty seatbid', { code: 200, headers: {}, response: '{"id":"r1","seatbid":[]}' }, '{"id":"r1","seatbid":[]}', 'no-bid'],
+    ['a 204', { code: 204, headers: {}, response: null }, null, 'no-bid'],
+    ['a non-200', { code: 500, headers: {}, response: 'boom' }, 'boom', 'dsp-error'],
+    ['a timeout', { failure: 'timeout' }, null, 'timeout'],
+    ['a network error', { failure: 'error', message: 'ECONNREFUSED' }, null, 'error'],
   ]) {
     test(`a no-bid after ${name} carries the request and what came back`, async () => {
       const client = makeClient(result);
       const out = await pipeline(makeReq(), makeBidRequest(), makeRegistry(), client);
       assert.deepEqual(out.seatbid, []);
       assert.equal(traceOf(out).request.raw, client.sent[0]);
-      assert.deepEqual(traceOf(out).response, response);
+      assert.deepEqual(traceOf(out).response, { raw });
+      assert.equal(out.ext.smash.dsp.status, status);
     });
   }
 

@@ -29,7 +29,7 @@ Without a token the endpoint is open — always set `metricsToken` in production
 
 **`outcome`** values: `bid` · `nobid` · `blocked` · `error`
 
-**`dsp_status`** values: `ok` · `timeout` · `error`
+**`dsp_status`** values: `ok` (at least one bid) · `no-bid` (204, or 200 without bids) · `dsp-error` · `timeout` · `error`
 
 **`blocked_by`** values: pipeline stage name (`prebid-ssp`, `prebid-dsp`, `postbid-dsp`, `postbid-ssp`) or `tmax`
 

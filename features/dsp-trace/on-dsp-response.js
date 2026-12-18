@@ -10,12 +10,11 @@ function safeUrl(url) {
 export default function dspTrace(ctx) {
     if (!ctx.ext?.dspTrace) return ctx;
 
-    const { status, code } = ctx.meta.dsp;
     const { dspRequest, dspResponse } = ctx.io;
 
     ctx.report('dspTrace', {
         request: { url: safeUrl(dspRequest.url), raw: dspRequest.serialize() },
-        response: { status, code, raw: dspResponse?.raw ?? null },
+        response: { raw: dspResponse?.raw ?? null },
     });
 
     return ctx;
