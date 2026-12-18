@@ -21,10 +21,12 @@ export function createClient() {
 
     return new Promise((resolve) => {
       let done = false;
+      const chunks = [];
 
       const timer = setTimeout(() => {
         if (!done) {
           done = true;
+          chunks.length = 0;
           resolve({ failure: CLIENT_FAILURE.TIMEOUT });
         }
       }, timeoutMs);
@@ -44,7 +46,6 @@ export function createClient() {
           return;
         }
 
-        const chunks = [];
         res.on('data', (chunk) => {
           if (!done) chunks.push(chunk);
         });

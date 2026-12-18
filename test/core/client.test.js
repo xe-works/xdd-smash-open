@@ -18,6 +18,7 @@ const dsp = http.createServer((req, res) => {
       '/no-bid': () => { res.writeHead(204, { 'x-dsp': 'yes' }); res.end(); },
       '/error': () => { res.writeHead(500, { 'x-dsp': 'yes' }); res.end('boom'); },
       '/slow': () => setTimeout(() => { res.writeHead(200); res.end(BID); }, 300),
+      '/stream': () => { res.writeHead(200, { 'x-dsp': 'yes' }); res.write(BID.slice(0, 10)); setTimeout(() => res.end(BID.slice(10)), 300); },
     }[req.url];
     reply();
   });
@@ -78,6 +79,11 @@ describe('client.request', () => {
 
   test('timeout: no response, so no headers or body', async () => {
     const result = await send('/slow', {}, 50);
+    assert.deepEqual(result, { failure: 'timeout' });
+  });
+
+  test('timeout while the body streams across the deadline: no headers or partial body', async () => {
+    const result = await send('/stream', {}, 50);
     assert.deepEqual(result, { failure: 'timeout' });
   });
 
