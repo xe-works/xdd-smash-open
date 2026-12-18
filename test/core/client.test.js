@@ -18,6 +18,7 @@ const dsp = http.createServer((req, res) => {
       '/no-bid': () => { res.writeHead(204, { 'x-dsp': 'yes' }); res.end(); },
       '/error': () => { res.writeHead(500, { 'x-dsp': 'yes' }); res.end('boom'); },
       '/slow': () => setTimeout(() => { res.writeHead(200); res.end(BID); }, 300),
+      '/stream': () => { res.writeHead(200, { 'x-dsp': 'yes' }); res.write(BID.slice(0, 10)); setTimeout(() => res.end(BID.slice(10)), 300); },
     }[req.url];
     reply();
   });
@@ -47,39 +48,43 @@ describe('client.request', () => {
     assert.equal(received, '{"id":"plain"}');
   });
 
-  test('200: the parsed body, the body text as received and the headers', async () => {
+  test('200: the code, the headers and the body as received, nothing parsed', async () => {
     const result = await send('/bid');
-    assert.equal(result.status, 'ok');
-    assert.deepEqual(result.body, JSON.parse(BID));
-    assert.equal(result.raw, BID);
-    assert.equal(result.headers['x-dsp'], 'yes');
-  });
-
-  test('200 with a body that is not JSON: dsp-error, the text is kept', async () => {
-    const result = await send('/bad-json');
-    assert.equal(result.status, 'dsp-error');
     assert.equal(result.code, 200);
-    assert.equal(result.raw, 'not json');
-  });
-
-  test('204: no-bid with headers, no body read', async () => {
-    const result = await send('/no-bid');
-    assert.equal(result.status, 'no-bid');
+    assert.equal(result.response, BID);
     assert.equal(result.headers['x-dsp'], 'yes');
-    assert.equal(result.raw, undefined);
+    assert.equal(result.body, undefined);
+    assert.equal(result.status, undefined);
   });
 
-  test('non-200: dsp-error with the code and headers, the body is not read', async () => {
+  test('200 with a body that is not JSON: the same, the client does not read the format', async () => {
+    const result = await send('/bad-json');
+    assert.equal(result.code, 200);
+    assert.equal(result.response, 'not json');
+  });
+
+  test('204: the code and headers, response is null', async () => {
+    const result = await send('/no-bid');
+    assert.equal(result.code, 204);
+    assert.equal(result.headers['x-dsp'], 'yes');
+    assert.equal(result.response, null);
+  });
+
+  test('non-200: the code, the headers and the body', async () => {
     const result = await send('/error');
-    assert.equal(result.status, 'dsp-error');
     assert.equal(result.code, 500);
     assert.equal(result.headers['x-dsp'], 'yes');
-    assert.equal(result.raw, undefined);
+    assert.equal(result.response, 'boom');
   });
 
   test('timeout: no response, so no headers or body', async () => {
     const result = await send('/slow', {}, 50);
-    assert.deepEqual(result, { status: 'timeout' });
+    assert.deepEqual(result, { failure: 'timeout' });
+  });
+
+  test('timeout while the body streams across the deadline: no headers or partial body', async () => {
+    const result = await send('/stream', {}, 50);
+    assert.deepEqual(result, { failure: 'timeout' });
   });
 
   test('network error: no response, so no headers or body', async () => {
@@ -89,8 +94,9 @@ describe('client.request', () => {
     await new Promise(resolve => closed.close(resolve));
 
     const result = await client.request({ url, body: {}, headers: {} }, 1000);
-    assert.equal(result.status, 'error');
+    assert.equal(result.failure, 'error');
+    assert.ok(result.message);
     assert.equal(result.headers, undefined);
-    assert.equal(result.raw, undefined);
+    assert.equal(result.response, undefined);
   });
 });

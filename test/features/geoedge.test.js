@@ -34,15 +34,16 @@ function makeBidRequest({ sspBidder = null } = {}) {
 function makeClient(adm = '<div>ad</div>', mtype = 1) {
   return {
     request: async () => ({
-      status: 'ok',
-      body: {
+      code: 200,
+      headers: {},
+      response: JSON.stringify({
         id: 'r1',
         seatbid: [{
           seat: 's1',
           bid: [{ id: 'b1', impid: 'i1', price: 1.5, adm, mtype, crid: 'crid-1', w: 300, h: 250 }],
         }],
         cur: 'USD',
-      },
+      }),
     }),
   };
 }

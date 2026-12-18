@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import { CLIENT_FAILURE } from './interfaces.js';
 
 export function createClient() {
   const agentOpts = {
@@ -20,11 +21,13 @@ export function createClient() {
 
     return new Promise((resolve) => {
       let done = false;
+      const chunks = [];
 
       const timer = setTimeout(() => {
         if (!done) {
           done = true;
-          resolve({ status: 'timeout' });
+          chunks.length = 0;
+          resolve({ failure: CLIENT_FAILURE.TIMEOUT });
         }
       }, timeoutMs);
 
@@ -43,32 +46,14 @@ export function createClient() {
           return;
         }
 
-        if (res.statusCode === 204) {
-          clearTimeout(timer);
-          done = true;
-          res.resume();
-          return resolve({ status: 'no-bid', headers: res.headers });
-        }
-
-        if (res.statusCode !== 200) {
-          clearTimeout(timer);
-          done = true;
-          res.resume();
-          return resolve({ status: 'dsp-error', code: res.statusCode, headers: res.headers });
-        }
-
-        const chunks = [];
-        res.on('data', chunk => chunks.push(chunk));
+        res.on('data', (chunk) => {
+          if (!done) chunks.push(chunk);
+        });
         res.on('end', () => {
           if (done) return;
           clearTimeout(timer);
           done = true;
-          const raw = Buffer.concat(chunks).toString();
-          try {
-            resolve({ status: 'ok', body: JSON.parse(raw), headers: res.headers, raw });
-          } catch {
-            resolve({ status: 'dsp-error', code: res.statusCode, headers: res.headers, raw });
-          }
+          resolve({ code: res.statusCode, headers: res.headers, response: Buffer.concat(chunks).toString() || null });
         });
       });
 
@@ -76,7 +61,7 @@ export function createClient() {
         if (!done) {
           clearTimeout(timer);
           done = true;
-          resolve({ status: 'error', message: err.message });
+          resolve({ failure: CLIENT_FAILURE.ERROR, message: err.message });
         }
       });
 

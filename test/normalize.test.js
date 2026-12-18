@@ -11,27 +11,66 @@ const DSP_RESPONSE = {
   cur: 'USD',
 };
 
+const bidsOf = body => parseResponse({ code: 200, headers: {}, response: JSON.stringify(body) }).bids;
+
 function makeCtx(responses, rawDsp = DSP_RESPONSE) {
   return {
     responses,
-    _rawDspResponse: rawDsp,
+    io: { dspRequest: null, dspResponse: { headers: {}, raw: JSON.stringify(rawDsp) } },
     meta: { requestId: 'req-1', tmax: 300, dsp: { latency: 50, status: 'ok', code: 200 }, errors: [] },
   };
 }
 
-test('parseResponse returns null for empty body', () => {
-  assert.equal(parseResponse(null), null);
-  assert.equal(parseResponse({}), null);
-  assert.equal(parseResponse({ seatbid: [] }), null);
+describe('parseResponse: what the client got from the DSP → the outcome of the call', () => {
+  const RAW = JSON.stringify(DSP_RESPONSE);
+
+  test('a 200 with a bid is ok, with the bids', () => {
+    const outcome = parseResponse({ code: 200, headers: {}, response: RAW });
+    assert.deepEqual(Object.keys(outcome), ['status', 'code', 'bids']);
+    assert.equal(outcome.status, 'ok');
+    assert.equal(outcome.code, 200);
+    assert.equal(outcome.bids.length, 1);
+    assert.equal(outcome.bids[0].price, 1.5);
+  });
+
+  for (const [name, raw] of [
+    ['an empty seatbid', '{"id":"r1","seatbid":[]}'],
+    ['no seatbid', '{"id":"r1","nbr":2}'],
+    ['bids without a price', '{"seatbid":[{"bid":[{"id":"b1","impid":"i1"}]}]}'],
+  ]) {
+    test(`a 200 without bids is a no-bid with code 200: ${name}`, () => {
+      const outcome = parseResponse({ code: 200, headers: {}, response: raw });
+      assert.deepEqual(outcome, { status: 'no-bid', code: 200, bids: null });
+    });
+  }
+
+  for (const [name, result, outcome] of [
+    ['a 204', { code: 204, headers: {}, response: null }, { status: 'no-bid', code: 204 }],
+    ['a 200 that is not JSON', { code: 200, headers: {}, response: 'not json' }, { status: 'dsp-error', code: 200 }],
+    ['a 200 without a body', { code: 200, headers: {}, response: null }, { status: 'dsp-error', code: 200 }],
+    ['a 200 with JSON that is not an object', { code: 200, headers: {}, response: '"bid"' }, { status: 'dsp-error', code: 200 }],
+    ['a 500', { code: 500, headers: {}, response: 'boom' }, { status: 'dsp-error', code: 500 }],
+    ['a timeout', { failure: 'timeout' }, { status: 'timeout', code: null }],
+    ['a network error', { failure: 'error', message: 'ECONNREFUSED' }, { status: 'error', code: null }],
+  ]) {
+    test(`${name} has no bids: ${outcome.status}`, () => {
+      assert.deepEqual(parseResponse(result), { ...outcome, bids: null });
+    });
+  }
+});
+
+test('parseResponse: no bids for an empty body', () => {
+  assert.equal(bidsOf({}), null);
+  assert.equal(bidsOf({ seatbid: [] }), null);
 });
 
 test('parseResponse skips bids without price', () => {
   const body = { seatbid: [{ bid: [{ id: 'b1', impid: 'i1' }] }] };
-  assert.equal(parseResponse(body), null);
+  assert.equal(bidsOf(body), null);
 });
 
 test('parseResponse parses bid fields', () => {
-  const bids = parseResponse(DSP_RESPONSE);
+  const bids = bidsOf(DSP_RESPONSE);
   assert.equal(bids.length, 1);
   assert.equal(bids[0].price, 1.5);
   assert.equal(bids[0].id, 'b1');
@@ -39,7 +78,7 @@ test('parseResponse parses bid fields', () => {
 });
 
 test('parseResponse tracks seat and bid positions', () => {
-  const bids = parseResponse(DSP_RESPONSE);
+  const bids = bidsOf(DSP_RESPONSE);
   assert.equal(bids[0]._seatIndex, 0);
   assert.equal(bids[0]._bidIndex, 0);
 });
@@ -51,7 +90,7 @@ test('parseResponse tracks position across multiple seats', () => {
       { seat: 'b', bid: [{ id: 'b2', impid: 'i2', price: 2.0 }] },
     ],
   };
-  const bids = parseResponse(body);
+  const bids = bidsOf(body);
   assert.equal(bids[0]._seatIndex, 0);
   assert.equal(bids[1]._seatIndex, 1);
 });
@@ -60,16 +99,26 @@ test('buildResponse returns null if no responses', () => {
   assert.equal(buildResponse(makeCtx([])), null);
 });
 
-test('buildResponse returns null if no _rawDspResponse', () => {
-  const ctx = { responses: [{}], _rawDspResponse: null };
-  assert.equal(buildResponse(ctx), null);
-});
+for (const [name, dspResponse] of [
+  ['no DSP response', null],
+  ['a DSP body that is not JSON', { headers: {}, raw: 'not json' }],
+]) {
+  test(`buildResponse returns null on ${name}`, () => {
+    const ctx = { responses: [{}], io: { dspRequest: null, dspResponse } };
+    assert.equal(buildResponse(ctx), null);
+  });
+}
 
-test('buildResponse does not mutate raw DSP response', () => {
-  const raw = JSON.parse(JSON.stringify(DSP_RESPONSE));
-  const bids = parseResponse(raw);
-  buildResponse(makeCtx(bids, raw));
-  assert.equal(raw.seatbid[0].bid[0].price, 1.5); // unchanged
+test('buildResponse builds from ctx.io.dspResponse.raw and leaves it as received', () => {
+  const ctx = makeCtx(bidsOf(DSP_RESPONSE));
+  ctx.responses[0].set('price', 9.99);
+  const raw = ctx.io.dspResponse.raw;
+  const result = buildResponse(ctx);
+  assert.equal(result.seatbid[0].bid[0].price, 9.99);
+  assert.equal(result.id, 'r1');
+  assert.equal(result.cur, 'USD');
+  assert.equal(ctx.io.dspResponse.raw, raw);
+  assert.deepEqual(JSON.parse(ctx.io.dspResponse.raw), DSP_RESPONSE);
 });
 
 test('buildResponse removes filtered bids', () => {
@@ -80,7 +129,7 @@ test('buildResponse removes filtered bids', () => {
       { id: 'b2', impid: 'i2', price: 2.0 },
     ]}],
   };
-  const bids = parseResponse(rawWithTwo);
+  const bids = bidsOf(rawWithTwo);
   const ctx = makeCtx([bids[0]], rawWithTwo); // keep only first
   const result = buildResponse(ctx);
   assert.equal(result.seatbid[0].bid.length, 1);
@@ -88,35 +137,35 @@ test('buildResponse removes filtered bids', () => {
 });
 
 test('buildResponse applies per-bid patches', () => {
-  const bids = parseResponse(DSP_RESPONSE);
+  const bids = bidsOf(DSP_RESPONSE);
   bids[0].set('price', 9.99);
   const result = buildResponse(makeCtx(bids));
   assert.equal(result.seatbid[0].bid[0].price, 9.99);
 });
 
 test('buildResponse replaces adm when creative is dirty', () => {
-  const bids = parseResponse(DSP_RESPONSE);
+  const bids = bidsOf(DSP_RESPONSE);
   bids[0].creative.inject(adm => adm + '<!-- tracked -->');
   const result = buildResponse(makeCtx(bids));
   assert.ok(result.seatbid[0].bid[0].adm.includes('<!-- tracked -->'));
 });
 
 test('buildResponse does not call serialize when creative is clean', () => {
-  const bids = parseResponse(DSP_RESPONSE);
+  const bids = bidsOf(DSP_RESPONSE);
   const result = buildResponse(makeCtx(bids));
   // adm should be exactly the original (no transformation applied)
   assert.equal(result.seatbid[0].bid[0].adm, '<div>ad</div>');
 });
 
 test('buildResponse includes meta in ext.smash', () => {
-  const bids = parseResponse(DSP_RESPONSE);
+  const bids = bidsOf(DSP_RESPONSE);
   const result = buildResponse(makeCtx(bids));
   assert.equal(result.ext.smash.requestId, 'req-1');
   assert.equal(result.ext.smash.dsp.latency, 50);
 });
 
 test('buildResponse carries reported feature data in ext.smash.ext', () => {
-  const ctx = makeCtx(parseResponse(DSP_RESPONSE));
+  const ctx = makeCtx(bidsOf(DSP_RESPONSE));
   ctx._reportExt = { creativeGuard: { rejected: [{ crid: 'cr1', reason: 'no adm' }] } };
 
   const result = buildResponse(ctx);
@@ -133,16 +182,16 @@ test('a no-bid carries reported feature data too', () => {
 });
 
 test('ext.smash has no ext key when nothing was reported', () => {
-  const result = buildResponse(makeCtx(parseResponse(DSP_RESPONSE)));
+  const result = buildResponse(makeCtx(bidsOf(DSP_RESPONSE)));
   assert.equal(result.ext.smash.ext, undefined);
 });
 
 describe('ctx.io', () => {
-  test('the DSP request and response on ctx.io never reach ext.smash', () => {
-    const ctx = makeCtx(parseResponse(DSP_RESPONSE));
+  test('only the DSP body is used from ctx.io: the request and the headers never reach the caller', () => {
+    const ctx = makeCtx(bidsOf(DSP_RESPONSE));
     ctx.io = {
       dspRequest: { url: 'https://dsp.example/bid', headers: { Authorization: 'Bearer secret' }, body: {} },
-      dspResponse: { headers: {}, raw: '{"secret":"body"}' },
+      dspResponse: { headers: { 'set-cookie': 'secret' }, raw: JSON.stringify(DSP_RESPONSE) },
     };
 
     const result = buildResponse(ctx);
