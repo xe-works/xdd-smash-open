@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRegistry, HOOK_TYPE } from '../core/registry.js';
+import { createRegistry, HOOK_TYPE, HOOK_PHASE } from '../core/registry.js';
 
 test('throws on unknown stage', () => {
   const reg = createRegistry();
@@ -247,7 +247,7 @@ describe('hook types', () => {
   test('throws on unknown hook type', () => {
     const reg = createRegistry();
     assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { type: 5 }), /Unknown hook type "5"/);
-    assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { type: 'observe' }), /Unknown hook type/);
+    assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { type: 'OBSERVE' }), /Unknown hook type "OBSERVE"/);
   });
 
   test('with a type: only hooks of that type, least-specific first', () => {
@@ -271,9 +271,9 @@ describe('hook types', () => {
     assert.equal(reg.resolve('prebid-dsp', ANY).length, 4);
   });
 
-  test('hooks of one type and specificity keep registration order', () => {
+  test('hooks of one type and specificity run by label, not registration order', () => {
     const reg = createRegistry();
-    for (const label of ['a', 'b', 'c']) reg.register('prebid-dsp', null, ctx => ctx, label, { type: HOOK_TYPE.OBSERVE });
+    for (const label of ['c', 'a', 'b']) reg.register('prebid-dsp', null, ctx => ctx, label, { type: HOOK_TYPE.OBSERVE });
     assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY, HOOK_TYPE.OBSERVE)), ['a', 'b', 'c']);
   });
 
@@ -288,5 +288,116 @@ describe('hook types', () => {
     const hook = ctx => ctx;
     reg.register('prebid-dsp', null, hook, 'x', { type: HOOK_TYPE.OBSERVE });
     assert.deepEqual(reg.resolveLabeled('prebid-dsp', ANY), [{ handler: hook, label: 'x' }]);
+  });
+});
+
+describe('hook phases', () => {
+  const ANY = { dsp: { id: '333', knownBidder: 'triplelift', endpointId: null }, ssp: null };
+  const TL = { dsp: { knownBidder: 'triplelift' } };
+  const labels = list => list.map(h => h.label);
+
+  test('a hook without a phase is in the default phase', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', null, ctx => ctx, 'x');
+    assert.equal(reg.describe()['prebid-dsp'][0].phase, HOOK_PHASE.DEFAULT);
+  });
+
+  test('throws on unknown phase', () => {
+    const reg = createRegistry();
+    assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { phase: 'GATE' }), /Unknown hook phase "GATE". Valid: gate, enrich, default, finalize/);
+    assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { phase: 0 }), /Unknown hook phase "0"/);
+  });
+
+  test('phases run gate → enrich → default → finalize, whatever the registration order', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', null, ctx => ctx, 'finalize', { phase: HOOK_PHASE.FINALIZE });
+    reg.register('prebid-dsp', null, ctx => ctx, 'default');
+    reg.register('prebid-dsp', null, ctx => ctx, 'enrich', { phase: HOOK_PHASE.ENRICH });
+    reg.register('prebid-dsp', null, ctx => ctx, 'gate', { phase: HOOK_PHASE.GATE });
+
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['gate', 'enrich', 'default', 'finalize']);
+  });
+
+  test('a finalize hook runs after targeted default hooks', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', null, ctx => ctx, 'final', { phase: HOOK_PHASE.FINALIZE });
+    reg.register('prebid-dsp', { dsp: { knownBidder: 'triplelift', seatId: '333' } }, ctx => ctx, 'adapter');
+
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['adapter', 'final']);
+  });
+
+  test('inside a phase: least specific first, then by label', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', TL, ctx => ctx, 'b-specific');
+    reg.register('prebid-dsp', null, ctx => ctx, 'z-global');
+    reg.register('prebid-dsp', TL, ctx => ctx, 'a-specific');
+    reg.register('prebid-dsp', null, ctx => ctx, 'y-global');
+
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['y-global', 'z-global', 'a-specific', 'b-specific']);
+  });
+
+  test('hooks with the same label, phase and score keep registration order', () => {
+    const reg = createRegistry();
+    const first = ctx => ctx;
+    const second = ctx => ctx;
+    reg.register('prebid-dsp', null, first, 'same');
+    reg.register('prebid-dsp', null, second, 'same');
+
+    assert.deepEqual(reg.resolve('prebid-dsp', ANY), [first, second]);
+  });
+
+  test('decide hooks run before observers, whatever their phase', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', null, ctx => ctx, 'obs-gate', { type: HOOK_TYPE.OBSERVE, phase: HOOK_PHASE.GATE });
+    reg.register('prebid-dsp', null, ctx => ctx, 'dec-finalize', { phase: HOOK_PHASE.FINALIZE });
+
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['dec-finalize', 'obs-gate']);
+  });
+
+  test('observers are ordered by phase inside their type', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', null, ctx => ctx, 'obs-late', { type: HOOK_TYPE.OBSERVE, phase: HOOK_PHASE.FINALIZE });
+    reg.register('prebid-dsp', null, ctx => ctx, 'obs-early', { type: HOOK_TYPE.OBSERVE, phase: HOOK_PHASE.GATE });
+
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY, HOOK_TYPE.OBSERVE)), ['obs-early', 'obs-late']);
+  });
+});
+
+describe('describe()', () => {
+  test('an empty registry describes no stages', () => {
+    assert.deepEqual(createRegistry().describe(), {});
+  });
+
+  test('lists every hook per stage in run order, before targets are matched', () => {
+    const reg = createRegistry();
+    const target = { dsp: { knownBidder: 'appnexus' } };
+    reg.register('prebid-dsp', null, ctx => ctx, 'watch', { type: HOOK_TYPE.OBSERVE });
+    reg.register('prebid-dsp', target, ctx => ctx, 'adapter');
+    reg.register('prebid-dsp', null, ctx => ctx, 'gate', { phase: HOOK_PHASE.GATE });
+    reg.register('postbid-ssp', null, ctx => ctx, 'post');
+
+    assert.deepEqual(reg.describe(), {
+      'prebid-dsp': [
+        { label: 'gate', type: 'decide', phase: 'gate', score: 0, target: null },
+        { label: 'adapter', type: 'decide', phase: 'default', score: 1, target },
+        { label: 'watch', type: 'observe', phase: 'default', score: 0, target: null },
+      ],
+      'postbid-ssp': [
+        { label: 'post', type: 'decide', phase: 'default', score: 0, target: null },
+      ],
+    });
+  });
+
+  test('matches the order resolve() runs for a request every hook matches', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', { dsp: { knownBidder: 'triplelift' } }, ctx => ctx, 'b');
+    reg.register('prebid-dsp', null, ctx => ctx, 'a', { phase: HOOK_PHASE.FINALIZE });
+    reg.register('prebid-dsp', null, ctx => ctx, 'c', { phase: HOOK_PHASE.ENRICH });
+    const ctx = { dsp: { id: '1', knownBidder: 'triplelift', endpointId: null }, ssp: null };
+
+    assert.deepEqual(
+      reg.describe()['prebid-dsp'].map(h => h.label),
+      reg.resolveLabeled('prebid-dsp', ctx).map(h => h.label),
+    );
   });
 });

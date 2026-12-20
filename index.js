@@ -26,7 +26,7 @@ const { features } = await loadModules({ registry, services, cfg });
 registerCoreRoutes(router, registry, { metricsToken: cfg.metricsToken ?? null });
 mountServiceRoutes(router, services);
 
-printStartup(features, SUPPORTED_PROTOCOLS, port);
+printStartup(features, SUPPORTED_PROTOCOLS, port, registry.describe());
 
 const server = createServer(router, { port });
 await server.start();

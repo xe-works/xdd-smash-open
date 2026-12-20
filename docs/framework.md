@@ -19,6 +19,7 @@ Not everything is a per-request hook. HTTP endpoints, callbacks, and shared long
 1. [Pipeline](#pipeline)
 2. [Hook contract](#hook-contract)
    - [Decide and observe](#decide-and-observe)
+   - [Hook phases](#hook-phases)
 3. [Context API](#context-api)
    - [Reading context](#reading)
    - [What went over the wire](#what-went-over-the-wire)
@@ -103,6 +104,8 @@ registry.register('postbid-dsp', target, hook, label);                          
 registry.register('on-dsp-response', target, hook, label, { type: HOOK_TYPE.OBSERVE });   // observes
 ```
 
+The values are plain strings, so `{ type: 'observe' }` works too; any other value makes `register` throw.
+
 | | `HOOK_TYPE.DECIDE` (default) | `HOOK_TYPE.OBSERVE` |
 |---|---|---|
 | Returns `null` | stops the pipeline: no-bid, `blockedBy` = the stage | ignored |
@@ -117,6 +120,52 @@ An observer is for anything that watches rather than decides: logging, tracing, 
 > - Write only via `ctx.report()` and `ctx.track()`.
 > - The pipeline does not await it, so call `ctx.report()` before any `await`.
 > - Start I/O without awaiting it and catch its rejection.
+
+### Hook phases
+
+A hook also says what it does, and that decides where it runs in its stage. The phase is given next to the type:
+
+```js
+import { HOOK_PHASE } from '../../core/registry.js';
+
+registry.register('prebid-dsp', null, schainFilter, 'schain-filter/prebid-dsp', { phase: HOOK_PHASE.GATE });
+registry.register('prebid-dsp', null, lookup, 'my-enrichment/prebid-dsp', { phase: 'enrich' });   // the string works too
+```
+
+| Phase | For a hook that | Runs |
+|---|---|---|
+| `HOOK_PHASE.GATE` (`'gate'`) | may block the request: validation, filters, verification | first, before any work its block would make useless |
+| `HOOK_PHASE.ENRICH` (`'enrich'`) | adds data to the request: cache reads, external lookups | after the gates |
+| `HOOK_PHASE.DEFAULT` (`'default'`) | declares nothing; most hooks and every injector adapter | after enrichment |
+| `HOOK_PHASE.FINALIZE` (`'finalize'`) | must see the request after every other hook changed it | last |
+
+Any other value makes `register` throw: a feature fails to start, and an adapter with an unknown `phase` is not registered and is listed under `failed` at startup.
+
+Within a stage hooks run in this order:
+
+1. **Type**: decide hooks, then [observers](#decide-and-observe). An observer runs after every decide hook whatever its phase; phases order observers among themselves.
+2. **Phase**: `gate` → `enrich` → `default` → `finalize`.
+3. **Specificity**: inside a phase, least specific target first (the [injector's score](#execution-order)). A hook with no target scores 0.
+4. **Label**: hooks equal in all of the above run in label order.
+
+The phase comes before specificity, so a targeted gate runs before an untargeted enrichment, and an untargeted `finalize` hook runs after every targeted adapter.
+
+> [!IMPORTANT]
+> **Only the phase orders hooks.**
+> - Label order only keeps the order the same on every machine; it is not a way to order hooks.
+> - Neither the label, nor the registration order (even inside one feature), nor the directory name is a promise.
+> - When the order of two hooks matters, give them different phases.
+
+At startup the resolved order of every stage is printed under `hook order`: the hooks a request could run, before targets are matched. `registry.describe()` returns the same list.
+
+```
+  hook order:
+    prebid-dsp
+      1.  decide  gate     score 0  schain-filter/prebid-dsp
+      2.  decide  enrich   score 0  my-enrichment/prebid-dsp
+      3.  decide  default  score 0  user-dedup/prebid-dsp
+      4.  decide  default  score 1  dsp/appnexus/prebid-dsp.js
+```
 
 ---
 
@@ -321,7 +370,7 @@ Unrecognised filenames (`config.json`, `helpers.js`, etc.) are silently skipped.
 
 ### Execution order
 
-Within a stage, hooks run least specific first:
+Adapters follow the [order of every hook](#hook-phases): by phase, then least specific first, then by label. An adapter is in the `default` phase, so within a stage the adapters run after the gates and enrichment of other features, least specific first:
 
 ```
 dsp/_/seat-123.prebid-dsp.js        score 1  (seat only)
@@ -329,7 +378,24 @@ dsp/appnexus/prebid-dsp.js          score 1  (bidder only)
 dsp/appnexus/seat-123.prebid-dsp.js score 2  (bidder + seat)
 ```
 
-Hooks with the same score run in the order they were registered. This holds for every hook, not only the injector's: decide hooks run first, least specific first, then [observers](#decide-and-observe) in the same order.
+The score is the number of filters in the target: bidder, seat and endpoint count one each. Adapters with the same score run in label order, and the label is the file path (`dsp/_/seat-123.prebid-dsp.js`), so the first two above run in that order. That only keeps the order stable; it does not say which of them is more specific.
+
+An adapter that must run elsewhere exports its phase next to the hook:
+
+```js
+// features/injector/dsp/_/prebid-dsp.js — any DSP
+import { HOOK_PHASE } from '../../../../core/registry.js';
+
+export const phase = HOOK_PHASE.GATE;   // or 'gate'
+
+export default function(ctx) {
+  if (!ctx.device.ifa) {
+    ctx.meta.blockReason = 'no-ifa';
+    return null;
+  }
+  return ctx;
+}
+```
 
 Any [pipeline stage](#pipeline) can be the stage in a file name, `on-dsp-response` included. The injector registers decide hooks; an observer is registered from a feature's `register`.
 
@@ -383,7 +449,7 @@ A stateful feature depends on external state such as Redis or a database. It mus
 
 A feature that watches registers its hook as an [observer](#decide-and-observe): it cannot block a bid by accident, and it sees each stage's final state.
 
-`features/dsp-trace/` is a reference implementation. It observes `on-dsp-response` and, when the caller asks, returns the DSP request and response as they went over the wire, read from [`ctx.io`](#what-went-over-the-wire).
+`features/dsp-trace/` is a reference implementation. It observes `on-dsp-response` in the `finalize` [phase](#hook-phases), after the other observers of the stage, and, when the caller asks, returns the DSP request and response as they went over the wire, read from [`ctx.io`](#what-went-over-the-wire).
 
 ---
 
@@ -558,6 +624,8 @@ export default function(ctx) {
 **Hook.** A JS file that exports a default function `(ctx) => ctx | null`. The core building block of everything in xdd-smash.
 
 **Decide hook / observer.** The two types of hook. A decide hook (the default) can stop the pipeline by returning `null`. An observer, registered with `{ type: HOOK_TYPE.OBSERVE }`, only watches: it runs after the decide hooks of its stage and cannot stop anything.
+
+**Hook phase.** What a hook does: `gate`, `enrich`, `default` or `finalize`. Within a stage hooks run by phase in that order, after the type and before the specificity score. See [Hook phases](#hook-phases).
 
 **ctx.io.** The DSP request and response as they went over the wire, for hooks to read. Never sent back to the caller.
 

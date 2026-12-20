@@ -3,7 +3,7 @@
 Returns the DSP request and response exactly as they went over the wire, for
 the caller to log (the XE sample logger).
 
-- Stage: `on-dsp-response`, as an observer
+- Stage: `on-dsp-response`, as an observer in the `finalize` phase (after the other observers)
 - Namespace: `dspTrace`
 
 Off unless the root config allows it: the bid endpoint has no auth, and the

@@ -3,35 +3,54 @@ import { assertHook } from './interfaces.js';
 export const STAGES = ['prebid-ssp', 'prebid-dsp', 'on-dsp-response', 'postbid-dsp', 'postbid-ssp'];
 
 // A hook decides (default) or observes. Each type has its own list per stage,
-// the value is its index there, and decide hooks run before observe hooks.
+// and types run in the order they are declared here: decide, then observe.
 //   DECIDE  — null or a throw blocks the request (runDecide)
 //   OBSERVE — runs after every decide hook of the stage, also when one of them
 //             blocked; null is ignored and a throw is only recorded (runObserve)
 export const HOOK_TYPE = Object.freeze({
-  DECIDE: 0,
-  OBSERVE: 1,
+  DECIDE: 'decide',
+  OBSERVE: 'observe',
 });
 
 const TYPES = Object.values(HOOK_TYPE);
 
-export function createRegistry() {
-  const index = new Map(STAGES.map(s => [s, TYPES.map(() => [])]));
+// What a hook does, which decides where it runs inside its type list.
+// Phases run in the order they are declared here.
+// Within a stage the order is: type → phase → specificity score → label.
+//   GATE     — may block the request; runs before work it would make useless
+//   ENRICH   — adds data to the request (cache reads, external lookups)
+//   DEFAULT  — anything that declares nothing
+//   FINALIZE — must see the request after every other hook changed it
+export const HOOK_PHASE = Object.freeze({
+  GATE: 'gate',
+  ENRICH: 'enrich',
+  DEFAULT: 'default',
+  FINALIZE: 'finalize',
+});
 
-  function register(stage, target, handler, label, { type = HOOK_TYPE.DECIDE } = {}) {
+const PHASES = Object.values(HOOK_PHASE);
+
+export function createRegistry() {
+  const index = new Map(STAGES.map(s => [s, new Map(TYPES.map(t => [t, []]))]));
+
+  function register(stage, target, handler, label, { type = HOOK_TYPE.DECIDE, phase = HOOK_PHASE.DEFAULT } = {}) {
     if (!STAGES.includes(stage)) {
       throw new Error(`Unknown stage "${stage}". Valid: ${STAGES.join(', ')}`);
     }
     if (!TYPES.includes(type)) {
-      throw new Error(`Unknown hook type "${type}". Valid: HOOK_TYPE.${Object.keys(HOOK_TYPE).join(', HOOK_TYPE.')}`);
+      throw new Error(`Unknown hook type "${type}". Valid: ${TYPES.join(', ')}`);
+    }
+    if (!PHASES.includes(phase)) {
+      throw new Error(`Unknown hook phase "${phase}". Valid: ${PHASES.join(', ')}`);
     }
     assertHook(handler, label);
 
-    const entries = index.get(stage)[type];
-    entries.push({ handler, target, score: specificity(target), label });
-    entries.sort((a, b) => a.score - b.score);
+    const entries = index.get(stage).get(type);
+    entries.push({ handler, target, phase, rank: PHASES.indexOf(phase), score: specificity(target), label });
+    entries.sort((a, b) => (a.rank - b.rank) || (a.score - b.score) || byLabel(a, b));
   }
 
-  // Returns handlers matching ctx, ordered least-specific → most-specific.
+  // Returns handlers matching ctx, ordered by phase, then least-specific → most-specific.
   // Without a type: every hook of the stage in run order (decide, then observe).
   // With a type: only the hooks of that type.
   function resolve(stage, ctx, type) {
@@ -42,14 +61,37 @@ export function createRegistry() {
     return select(stage, ctx, type).map(e => ({ handler: e.handler, label: e.label }));
   }
 
-  return { register, resolve, resolveLabeled };
+  // The registered order per stage, before any target is matched: every hook
+  // a request could run, in run order. Stages with no hooks are left out.
+  function describe() {
+    const out = {};
+    for (const [stage, lists] of index) {
+      const hooks = TYPES.flatMap(type => lists.get(type).map(e => ({
+        label: e.label,
+        type,
+        phase: e.phase,
+        score: e.score,
+        target: e.target ?? null,
+      })));
+      if (hooks.length > 0) out[stage] = hooks;
+    }
+    return out;
+  }
+
+  return { register, resolve, resolveLabeled, describe };
 
   function select(stage, ctx, type) {
     const lists = index.get(stage);
     if (!lists) return [];
 
-    const entries = type === undefined ? lists.flat() : (lists[type] ?? []);
+    const entries = type === undefined ? TYPES.flatMap(t => lists.get(t)) : (lists.get(type) ?? []);
     return entries.filter(e => matchesTarget(e.target, ctx));
+  }
+
+  function byLabel(a, b) {
+      if (a.label < b.label) return -1;
+      if (a.label > b.label) return 1;
+      return 0;
   }
 }
 

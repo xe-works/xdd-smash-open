@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { pipeline } from '../core/pipeline.js';
-import { createRegistry, HOOK_TYPE } from '../core/registry.js';
+import { createRegistry, HOOK_TYPE, HOOK_PHASE } from '../core/registry.js';
 
 function makeReq(protocol = 'openrtb/2.5') {
   return { headers: { 'x-smash-protocol': protocol } };
@@ -489,7 +489,8 @@ describe('hook types in runChain', () => {
     const order = [];
     registry.register('prebid-dsp', null, ctx => { order.push('observe'); return ctx; }, 'watch', OBSERVE);
     registry.register('prebid-dsp', { dsp: { knownBidder: 'triplelift' } }, () => { order.push('decide'); return null; }, 'block');
-    registry.register('prebid-dsp', { dsp: { knownBidder: 'triplelift' } }, ctx => { order.push('skipped'); return ctx; }, 'after-block');
+    // Equal phase and score run by label: 'block' < 'later'.
+    registry.register('prebid-dsp', { dsp: { knownBidder: 'triplelift' } }, ctx => { order.push('skipped'); return ctx; }, 'later');
     const result = await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient(DSP_OK));
 
     assert.deepEqual(order, ['decide', 'observe']);
@@ -554,5 +555,64 @@ describe('hook types in runChain', () => {
     assert.ok(isNoBid(result));
     assert.equal(result.ext.smash.blockedBy, 'postbid-ssp');
     assert.equal(watched.length, 1);
+  });
+});
+
+describe('hook phases in runChain', () => {
+  const TL = { dsp: { knownBidder: 'triplelift' } };
+  const GATE = { phase: HOOK_PHASE.GATE };
+  const ENRICH = { phase: HOOK_PHASE.ENRICH };
+  const FINALIZE = { phase: HOOK_PHASE.FINALIZE };
+
+  test('a gate that blocks stops enrich and default hooks before they run', async () => {
+    const registry = createRegistry();
+    const ran = [];
+    registry.register('prebid-dsp', null, ctx => { ran.push('enrich'); return ctx; }, 'enrich', ENRICH);
+    registry.register('prebid-dsp', null, ctx => { ran.push('default'); return ctx; }, 'default');
+    registry.register('prebid-dsp', TL, () => { ran.push('gate'); return null; }, 'gate', GATE);
+    const client = makeWireClient(DSP_OK);
+    const result = await pipeline(makeReq(), makeBidRequest(), registry, client);
+
+    assert.deepEqual(ran, ['gate'], 'a targeted gate runs before untargeted hooks of later phases');
+    assert.ok(isNoBid(result));
+    assert.equal(result.ext.smash.blockedBy, 'prebid-dsp');
+    assert.deepEqual(result.ext.smash.pipeline.find(e => e.stage === 'prebid-dsp').handlers, ['gate']);
+    assert.equal(client.sent.length, 0, 'the DSP is not called');
+  });
+
+  test('observers still run after a gate blocked', async () => {
+    const registry = createRegistry();
+    const watched = spyOn(registry, 'prebid-dsp', OBSERVE);
+    registry.register('prebid-dsp', null, () => null, 'gate', GATE);
+    const result = await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient(DSP_OK));
+
+    assert.ok(isNoBid(result));
+    assert.equal(watched.length, 1);
+    assert.deepEqual(result.ext.smash.pipeline.find(e => e.stage === 'prebid-dsp').handlers, ['gate', 'spy-prebid-dsp']);
+  });
+
+  test('a finalize hook sees and wins over what targeted default hooks set', async () => {
+    const registry = createRegistry();
+    let seen;
+    registry.register('prebid-dsp', null, ctx => { seen = ctx._patches.at(-1)?.value; ctx.set('imp.secure', 1); return ctx; }, 'final', FINALIZE);
+    registry.register('prebid-dsp', TL, ctx => { ctx.set('imp.secure', 0); return ctx; }, 'adapter');
+    let body;
+    const client = { request: async req => { body = req.body; return DSP_NO_CONTENT; } };
+    await pipeline(makeReq(), makeBidRequest(), registry, client);
+
+    assert.equal(seen, 0, 'finalize ran after the adapter');
+    assert.equal(body.imp[0].secure, 1, 'the DSP gets what finalize set');
+  });
+
+  test('the trace lists the hooks of a stage in phase order', async () => {
+    const registry = createRegistry();
+    registry.register('postbid-ssp', null, ctx => ctx, 'final', FINALIZE);
+    registry.register('postbid-ssp', null, ctx => ctx, 'default');
+    registry.register('postbid-ssp', null, ctx => ctx, 'enrich', ENRICH);
+    registry.register('postbid-ssp', null, ctx => ctx, 'gate', GATE);
+    const result = await pipeline(makeReq(), makeBidRequest(), registry, makeWireClient(DSP_OK));
+
+    assert.equal(result.seatbid[0].bid[0].price, 1.5);
+    assert.deepEqual(result.ext.smash.pipeline.find(e => e.stage === 'postbid-ssp').handlers, ['gate', 'enrich', 'default', 'final']);
   });
 });

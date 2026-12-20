@@ -52,16 +52,18 @@ async function scanBidderDir(sideDir, side, registry, entries) {
 
 async function registerHook(filePath, label, stage, target, registry, entry) {
   let handler;
+  let phase;
   try {
     const mod = await import(pathToFileURL(filePath).href);
     handler = mod.default;
+    phase = mod.phase;
   } catch (err) {
     entry.error = err.message;
     return;
   }
 
   try {
-    registry.register(stage, target, wrapHandler(handler, label), label);
+    registry.register(stage, target, wrapHandler(handler, label), label, { phase });
   } catch (err) {
     entry.error = err.message;
   }
