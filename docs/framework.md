@@ -19,7 +19,7 @@ Not everything is a per-request hook. HTTP endpoints, callbacks, and shared long
 1. [Pipeline](#pipeline)
 2. [Hook contract](#hook-contract)
    - [Decide and observe](#decide-and-observe)
-   - [Hook phases](#hook-phases)
+   - [Hook order](#hook-order)
 3. [Context API](#context-api)
    - [Reading context](#reading)
    - [What went over the wire](#what-went-over-the-wire)
@@ -104,7 +104,7 @@ registry.register('postbid-dsp', target, hook, label);                          
 registry.register('on-dsp-response', target, hook, label, { type: HOOK_TYPE.OBSERVE });   // observes
 ```
 
-The values are plain strings, so `{ type: 'observe' }` works too; any other value makes `register` throw.
+Any other value makes `register` throw.
 
 | | `HOOK_TYPE.DECIDE` (default) | `HOOK_TYPE.OBSERVE` |
 |---|---|---|
@@ -121,50 +121,61 @@ An observer is for anything that watches rather than decides: logging, tracing, 
 > - The pipeline does not await it, so call `ctx.report()` before any `await`.
 > - Start I/O without awaiting it and catch its rejection.
 
-### Hook phases
+### Hook order
 
-A hook also says what it does, and that decides where it runs in its stage. The phase is given next to the type:
+**Choose the stage first.** `prebid-ssp` and `prebid-dsp` run back to back on the same context, and a hook can target a DSP in either. So a gate (a hook that may block the request) belongs in `prebid-ssp`, and enrichment and adapters in `prebid-dsp`: a blocked request then never pays for the enrichment.
+
+When the place inside a stage matters too, give the hook an `order`, a `cost`, or both:
 
 ```js
-import { HOOK_PHASE } from '../../core/registry.js';
+import { HOOK_ORDER } from '../../core/registry.js';
 
-registry.register('prebid-dsp', null, schainFilter, 'schain-filter/prebid-dsp', { phase: HOOK_PHASE.GATE });
-registry.register('prebid-dsp', null, lookup, 'my-enrichment/prebid-dsp', { phase: 'enrich' });   // the string works too
+registry.register('prebid-ssp', null, selector, 'my-selector/prebid-ssp', { order: HOOK_ORDER.EARLY });
+registry.register('prebid-ssp', null, blocklist, 'my-blocklist/prebid-ssp');                              // default order, cost 0
+registry.register('prebid-ssp', null, lookup, 'my-lookup/prebid-ssp', { cost: 6 });
 ```
 
-| Phase | For a hook that | Runs |
-|---|---|---|
-| `HOOK_PHASE.GATE` (`'gate'`) | may block the request: validation, filters, verification | first, before any work its block would make useless |
-| `HOOK_PHASE.ENRICH` (`'enrich'`) | adds data to the request: cache reads, external lookups | after the gates |
-| `HOOK_PHASE.DEFAULT` (`'default'`) | declares nothing; most hooks and every injector adapter | after enrichment |
-| `HOOK_PHASE.FINALIZE` (`'finalize'`) | must see the request after every other hook changed it | last |
+| `order` | For a hook that |
+|---|---|
+| `HOOK_ORDER.EARLY` (`'early'`) | prepares something other hooks of the stage read |
+| `HOOK_ORDER.DEFAULT` (`'default'`) | declares nothing; most hooks and every injector adapter |
+| `HOOK_ORDER.LATE` (`'late'`) | needs the result of the other hooks of the stage |
 
-Any other value makes `register` throw: a feature fails to start, and an adapter with an unknown `phase` is not registered and is listed under `failed` at startup.
+`cost` says how expensive the hook is, an integer from 0 (the default) to 9. Among hooks of the same order the cheaper run first, so a cheap gate can block before an expensive one runs. As a guide:
 
-Within a stage hooks run in this order:
+| `cost` | The hook |
+|---|---|
+| 0 | works in memory |
+| 3 | reads a cache such as Redis |
+| 6 | calls an external service |
 
-1. **Type**: decide hooks, then [observers](#decide-and-observe). An observer runs after every decide hook whatever its phase; phases order observers among themselves.
-2. **Phase**: `gate` → `enrich` → `default` → `finalize`.
-3. **Specificity**: inside a phase, least specific target first (the [injector's score](#execution-order)). A hook with no target scores 0.
-4. **Label**: hooks equal in all of the above run in label order.
+Both describe the hook itself, not its neighbours. Any other value makes `register` throw: a feature fails to start, and an adapter is not registered and is listed under `failed` at startup.
 
-The phase comes before specificity, so a targeted gate runs before an untargeted enrichment, and an untargeted `finalize` hook runs after every targeted adapter.
+Within a stage hooks run in this order, each key compared only when the ones before it are equal:
+
+1. **Type**: decide hooks, then [observers](#decide-and-observe), whatever their order.
+2. **Order**: `early` → `default` → `late`.
+3. **Cost**: cheapest first.
+4. **Specificity**: least specific target first (the [injector's score](#execution-order)). A hook with no target scores 0.
+5. **Label**.
 
 > [!IMPORTANT]
-> **Only the phase orders hooks.**
-> - Label order only keeps the order the same on every machine; it is not a way to order hooks.
-> - Neither the label, nor the registration order (even inside one feature), nor the directory name is a promise.
-> - When the order of two hooks matters, give them different phases.
+> **Only the stage, `order` and `cost` are ways to order hooks.**
+> - Label order only keeps the order the same on every machine. Neither the label, nor the registration order (even inside one feature), nor the directory name is a promise.
+> - A hook with no `cost` counts as the cheapest. Set it on a hook that does I/O.
+> - Use `cost` for independent checks, not for hooks that change the request: it is compared before specificity, so a general hook with a higher cost runs after a specific one and overrides it.
 
 At startup the resolved order of every stage is printed under `hook order`: the hooks a request could run, before targets are matched. `registry.describe()` returns the same list.
 
 ```
   hook order:
+    prebid-ssp
+      1.  decide   early    cost 0  score 0  my-selector/prebid-ssp
+      2.  decide   default  cost 0  score 0  my-blocklist/prebid-ssp
+      3.  decide   default  cost 6  score 0  my-lookup/prebid-ssp
     prebid-dsp
-      1.  decide  gate     score 0  schain-filter/prebid-dsp
-      2.  decide  enrich   score 0  my-enrichment/prebid-dsp
-      3.  decide  default  score 0  user-dedup/prebid-dsp
-      4.  decide  default  score 1  dsp/appnexus/prebid-dsp.js
+      1.  decide   default  cost 0  score 0  user-dedup/prebid-dsp
+      2.  decide   default  cost 0  score 1  dsp/appnexus/prebid-dsp.js
 ```
 
 ---
@@ -370,7 +381,7 @@ Unrecognised filenames (`config.json`, `helpers.js`, etc.) are silently skipped.
 
 ### Execution order
 
-Adapters follow the [order of every hook](#hook-phases): by phase, then least specific first, then by label. An adapter is in the `default` phase, so within a stage the adapters run after the gates and enrichment of other features, least specific first:
+Adapters follow the [order of every hook](#hook-order). An adapter that declares nothing has the `default` order and cost 0, so among themselves adapters run least specific first:
 
 ```
 dsp/_/seat-123.prebid-dsp.js        score 1  (seat only)
@@ -380,19 +391,16 @@ dsp/appnexus/seat-123.prebid-dsp.js score 2  (bidder + seat)
 
 The score is the number of filters in the target: bidder, seat and endpoint count one each. Adapters with the same score run in label order, and the label is the file path (`dsp/_/seat-123.prebid-dsp.js`), so the first two above run in that order. That only keeps the order stable; it does not say which of them is more specific.
 
-An adapter that must run elsewhere exports its phase next to the hook:
+An adapter that must run elsewhere in its stage exports `order` or `cost` next to the hook:
 
 ```js
 // features/injector/dsp/_/prebid-dsp.js — any DSP
-import { HOOK_PHASE } from '../../../../core/registry.js';
+import { HOOK_ORDER } from '../../../../core/registry.js';
 
-export const phase = HOOK_PHASE.GATE;   // or 'gate'
+export const order = HOOK_ORDER.LATE;   // after the adapters of each DSP
 
 export default function(ctx) {
-  if (!ctx.device.ifa) {
-    ctx.meta.blockReason = 'no-ifa';
-    return null;
-  }
+  ctx.set('imp.secure', 1);
   return ctx;
 }
 ```
@@ -449,7 +457,7 @@ A stateful feature depends on external state such as Redis or a database. It mus
 
 A feature that watches registers its hook as an [observer](#decide-and-observe): it cannot block a bid by accident, and it sees each stage's final state.
 
-`features/dsp-trace/` is a reference implementation. It observes `on-dsp-response` in the `finalize` [phase](#hook-phases), after the other observers of the stage, and, when the caller asks, returns the DSP request and response as they went over the wire, read from [`ctx.io`](#what-went-over-the-wire).
+`features/dsp-trace/` is a reference implementation. It observes `on-dsp-response` and, when the caller asks, returns the DSP request and response as they went over the wire, read from [`ctx.io`](#what-went-over-the-wire).
 
 ---
 
@@ -549,7 +557,7 @@ Experiments split traffic into variants and change behaviour per request via **c
   A part that does not resolve contributes an empty string, so the remaining parts still decide: with `["device.ifa", "device.ua"]` a request carrying no `ifa` stays sticky per `ua`. The case to watch is a request where *no* part resolves — all of those share one seed and therefore land in a single variant. Pick paths so at least one is near-universal for the traffic in question.
 
   A zero-filled `ifa` from an opted-out device is a real value here, not a missing one, so every such device buckets together on that part; in a composite the other parts still separate them.
-- **Selector** (`features/ab-testing/`, a `prebid-ssp` hook that runs first): for each eligible experiment it deterministically buckets `hash(bucketBy value + salt)` by weight, writes `ctx.experiment[expId] = variant`, and merges `variant.config` into `ctx.configOverrides` by namespace.
+- **Selector** (`features/ab-testing/`, a `prebid-ssp` hook with the `early` [order](#hook-order)): for each eligible experiment it deterministically buckets `hash(bucketBy value + salt)` by weight, writes `ctx.experiment[expId] = variant`, and merges `variant.config` into `ctx.configOverrides` by namespace.
 - **Applying a variant**: a feature reads its effective config through `resolveConfig(ctx, cfg, namespace)` (`core/config.js`) instead of its static `_cfg` — it overlays `ctx.configOverrides[namespace]`. So a variant changes any migrated feature's config without touching its logic. `user-dedup` is the first migrated feature.
 - **Attribution**: the tracking token carries a snapshot of the context via `ctx.serialize(res, fields)` (a method on core `BidContext`). The wire fields are chosen in config (`impFeedback.contextFields`) from the `CONTEXT_FIELDS` schema — a single, stable, documented map of wire key → value from ctx, decoupled from ctx's internals. Include `experiment` (variant assignments) and `pipeline` (executed hook trace) to split outcomes by variant; a tracking consumer or event sink then slices by any field it carries (dsp, ssp, country, …) with no code change. A feature can also label its own in-auction metrics per group with `variantFor(ctx, namespace)` — e.g. `user-dedup` adds a `variant` label, giving block-rate per group.
 - **Result metrics (config-driven, per experiment)**: each experiment declares a `metrics` list; each entry picks a **measurement point** via `on` — a pipeline stage (`prebid-ssp`/`prebid-dsp`/`postbid-dsp`/`postbid-ssp`) or the detached `impression` event. A pipeline-stage entry makes the feature register a hook at that stage that records one point **per bid** (`ctx.responses`), serialized through `ctx.serialize`; an `impression` entry attaches a tracking consumer that records **per rendered impression** (the decoded token). So bid volume/price is measured at `postbid-dsp`, impression volume/price at `impression`, from one config shape. Each entry has `labels` (breakdown axes, e.g. `["experiment","variant","dsp"]`) and `observe` — a list of `{ field, as: "sum" | "histogram", buckets? }` with the aggregation type declared explicitly (never inferred). Metrics are named by stage: `smash_ab_<stage>_total` (count), `smash_ab_<stage>_<field>_total` (sum), `smash_ab_<stage>_<field>` (histogram) — e.g. `smash_ab_postbid_dsp_total`, `smash_ab_postbid_dsp_price_total`, `smash_ab_impression_price_total`. Names are shared across experiments (labelNames are the union; each experiment fills only its own labels, `none` otherwise), so adding a `dsp` breakdown or a `price` sum is a per-experiment config edit, not code. `impression` label/observe fields must also be in `impFeedback.contextFields` (they ride the token); pipeline-stage fields are serialized on demand and have no such constraint. Keep labels to bounded axes; high-cardinality slicing belongs in an event sink.
@@ -625,7 +633,7 @@ export default function(ctx) {
 
 **Decide hook / observer.** The two types of hook. A decide hook (the default) can stop the pipeline by returning `null`. An observer, registered with `{ type: HOOK_TYPE.OBSERVE }`, only watches: it runs after the decide hooks of its stage and cannot stop anything.
 
-**Hook phase.** What a hook does: `gate`, `enrich`, `default` or `finalize`. Within a stage hooks run by phase in that order, after the type and before the specificity score. See [Hook phases](#hook-phases).
+**Hook order / cost.** Where a hook runs inside its stage. `order` is `early`, `default` or `late`; `cost` (0 to 9) puts cheaper hooks first among those of the same order. See [Hook order](#hook-order).
 
 **ctx.io.** The DSP request and response as they went over the wire, for hooks to read. Never sent back to the caller.
 

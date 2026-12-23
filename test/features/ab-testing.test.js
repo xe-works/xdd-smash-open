@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSelectorHook, register, buildStageRecorder } from '../../features/ab-testing/index.js';
-import { createRegistry } from '../../core/registry.js';
+import { createRegistry, HOOK_ORDER } from '../../core/registry.js';
 import { resolveConfig, variantFor } from '../../core/config.js';
 import { registry as metricsRegistry } from '../../core/metrics.js';
 
@@ -217,6 +217,7 @@ test('register wires the selector only when enabled with experiments', () => {
   const on = createRegistry();
   register(on, {}, { abTesting: { enabled: true, experiments: [EXP] } });
   assert.equal(on.resolve('prebid-ssp', makeCtx()).length, 1);
+  assert.equal(on.describe()['prebid-ssp'][0].order, HOOK_ORDER.EARLY, 'hooks of the stage may read the overrides it sets');
 });
 
 test('stage recorder counts records and sums observed fields (postbid-dsp)', async () => {

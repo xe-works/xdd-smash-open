@@ -14,43 +14,47 @@ export const HOOK_TYPE = Object.freeze({
 
 const TYPES = Object.values(HOOK_TYPE);
 
-// What a hook does, which decides where it runs inside its type list.
-// Phases run in the order they are declared here.
-// Within a stage the order is: type → phase → specificity score → label.
-//   GATE     — may block the request; runs before work it would make useless
-//   ENRICH   — adds data to the request (cache reads, external lookups)
-//   DEFAULT  — anything that declares nothing
-//   FINALIZE — must see the request after every other hook changed it
-export const HOOK_PHASE = Object.freeze({
-  GATE: 'gate',
-  ENRICH: 'enrich',
+// Where a hook runs among the hooks of its type in the stage. Values run in the
+// order they are declared here.
+//   EARLY   — prepares something other hooks of the stage read
+//   DEFAULT — anything that declares nothing
+//   LATE    — needs the result of the other hooks of the stage
+export const HOOK_ORDER = Object.freeze({
+  EARLY: 'early',
   DEFAULT: 'default',
-  FINALIZE: 'finalize',
+  LATE: 'late',
 });
 
-const PHASES = Object.values(HOOK_PHASE);
+const ORDERS = Object.values(HOOK_ORDER);
+
+// How expensive a hook is, 0 (in-memory) to MAX_COST. Cheaper hooks run first
+// among hooks of the same order.
+const MAX_COST = 9;
 
 export function createRegistry() {
   const index = new Map(STAGES.map(s => [s, new Map(TYPES.map(t => [t, []]))]));
 
-  function register(stage, target, handler, label, { type = HOOK_TYPE.DECIDE, phase = HOOK_PHASE.DEFAULT } = {}) {
+  function register(stage, target, handler, label, { type = HOOK_TYPE.DECIDE, order = HOOK_ORDER.DEFAULT, cost = 0 } = {}) {
     if (!STAGES.includes(stage)) {
       throw new Error(`Unknown stage "${stage}". Valid: ${STAGES.join(', ')}`);
     }
     if (!TYPES.includes(type)) {
       throw new Error(`Unknown hook type "${type}". Valid: ${TYPES.join(', ')}`);
     }
-    if (!PHASES.includes(phase)) {
-      throw new Error(`Unknown hook phase "${phase}". Valid: ${PHASES.join(', ')}`);
+    if (!ORDERS.includes(order)) {
+      throw new Error(`Unknown hook order "${order}". Valid: ${ORDERS.join(', ')}`);
+    }
+    if (!Number.isInteger(cost) || cost < 0 || cost > MAX_COST) {
+      throw new Error(`Invalid hook cost "${cost}". Valid: an integer from 0 to ${MAX_COST}`);
     }
     assertHook(handler, label);
 
     const entries = index.get(stage).get(type);
-    entries.push({ handler, target, phase, rank: PHASES.indexOf(phase), score: specificity(target), label });
-    entries.sort((a, b) => (a.rank - b.rank) || (a.score - b.score) || byLabel(a, b));
+    entries.push({ handler, target, order, cost, score: specificity(target), label });
+    entries.sort(compareEntries);
   }
 
-  // Returns handlers matching ctx, ordered by phase, then least-specific → most-specific.
+  // Returns handlers matching ctx, in run order (see compareEntries).
   // Without a type: every hook of the stage in run order (decide, then observe).
   // With a type: only the hooks of that type.
   function resolve(stage, ctx, type) {
@@ -69,7 +73,8 @@ export function createRegistry() {
       const hooks = TYPES.flatMap(type => lists.get(type).map(e => ({
         label: e.label,
         type,
-        phase: e.phase,
+        order: e.order,
+        cost: e.cost,
         score: e.score,
         target: e.target ?? null,
       })));
@@ -87,12 +92,21 @@ export function createRegistry() {
     const entries = type === undefined ? TYPES.flatMap(t => lists.get(t)) : (lists.get(type) ?? []);
     return entries.filter(e => matchesTarget(e.target, ctx));
   }
+}
 
-  function byLabel(a, b) {
-      if (a.label < b.label) return -1;
-      if (a.label > b.label) return 1;
-      return 0;
-  }
+// Run order of two hooks of one stage and type. Each key is compared only when
+// the ones before it are equal: order → cost → score → label.
+function compareEntries(a, b) {
+  return ORDERS.indexOf(a.order) - ORDERS.indexOf(b.order)
+    || a.cost - b.cost
+    || a.score - b.score
+    || compareLabels(a.label, b.label);
+}
+
+function compareLabels(a, b) {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
 }
 
 function specificity(target) {

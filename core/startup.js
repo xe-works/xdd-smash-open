@@ -48,7 +48,7 @@ export function printStartup(features, protocols, port, hooks = {}) {
       console.log(`${I4}${stage}`);
       hooks[stage].forEach((h, i) => {
         const n = `${i + 1}.`.padEnd(4);
-        console.log(`${I4}${I2}${n}${h.type.padEnd(8)}${h.phase.padEnd(9)}score ${h.score}${SEP}${h.label}`);
+        console.log(`${I4}${I2}${n}${h.type.padEnd(9)}${h.order.padEnd(9)}cost ${h.cost}${SEP}score ${h.score}${SEP}${h.label}`);
       });
     }
     console.log();

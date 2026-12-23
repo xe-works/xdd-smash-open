@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRegistry, HOOK_TYPE, HOOK_PHASE } from '../core/registry.js';
+import { createRegistry, HOOK_ORDER, HOOK_TYPE } from '../core/registry.js';
 
 test('throws on unknown stage', () => {
   const reg = createRegistry();
@@ -291,42 +291,62 @@ describe('hook types', () => {
   });
 });
 
-describe('hook phases', () => {
+describe('hook order and cost', () => {
   const ANY = { dsp: { id: '333', knownBidder: 'triplelift', endpointId: null }, ssp: null };
   const TL = { dsp: { knownBidder: 'triplelift' } };
   const labels = list => list.map(h => h.label);
 
-  test('a hook without a phase is in the default phase', () => {
+  test('a hook that declares nothing has the default order and cost 0', () => {
     const reg = createRegistry();
     reg.register('prebid-dsp', null, ctx => ctx, 'x');
-    assert.equal(reg.describe()['prebid-dsp'][0].phase, HOOK_PHASE.DEFAULT);
+    const [hook] = reg.describe()['prebid-dsp'];
+    assert.equal(hook.order, HOOK_ORDER.DEFAULT);
+    assert.equal(hook.cost, 0);
   });
 
-  test('throws on unknown phase', () => {
+  test('throws on unknown order', () => {
     const reg = createRegistry();
-    assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { phase: 'GATE' }), /Unknown hook phase "GATE". Valid: gate, enrich, default, finalize/);
-    assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { phase: 0 }), /Unknown hook phase "0"/);
+    assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { order: 'EARLY' }), /Unknown hook order "EARLY". Valid: early, default, late/);
+    assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { order: -100 }), /Unknown hook order "-100"/);
   });
 
-  test('phases run gate → enrich → default → finalize, whatever the registration order', () => {
+  test('cost is an integer from 0 to 9', () => {
     const reg = createRegistry();
-    reg.register('prebid-dsp', null, ctx => ctx, 'finalize', { phase: HOOK_PHASE.FINALIZE });
+    for (const cost of [-1, 10, 1.5, '2', null, NaN]) {
+      assert.throws(() => reg.register('prebid-dsp', null, () => {}, 'x', { cost }), /Invalid hook cost ".*". Valid: an integer from 0 to 9/);
+    }
+    for (const cost of [0, 9]) assert.doesNotThrow(() => reg.register('prebid-dsp', null, () => {}, 'x', { cost }));
+  });
+
+  test('hooks run early → default → late, whatever their target', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', null, ctx => ctx, 'late', { order: HOOK_ORDER.LATE });
+    reg.register('prebid-dsp', { dsp: { knownBidder: 'triplelift', seatId: '333' } }, ctx => ctx, 'default-specific');
     reg.register('prebid-dsp', null, ctx => ctx, 'default');
-    reg.register('prebid-dsp', null, ctx => ctx, 'enrich', { phase: HOOK_PHASE.ENRICH });
-    reg.register('prebid-dsp', null, ctx => ctx, 'gate', { phase: HOOK_PHASE.GATE });
+    reg.register('prebid-dsp', TL, ctx => ctx, 'early-specific', { order: HOOK_ORDER.EARLY });
 
-    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['gate', 'enrich', 'default', 'finalize']);
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['early-specific', 'default', 'default-specific', 'late']);
   });
 
-  test('a finalize hook runs after targeted default hooks', () => {
+  test('inside one order: cheaper first, before specificity', () => {
     const reg = createRegistry();
-    reg.register('prebid-dsp', null, ctx => ctx, 'final', { phase: HOOK_PHASE.FINALIZE });
-    reg.register('prebid-dsp', { dsp: { knownBidder: 'triplelift', seatId: '333' } }, ctx => ctx, 'adapter');
+    reg.register('prebid-dsp', null, ctx => ctx, 'a-lookup', { cost: 6 });
+    reg.register('prebid-dsp', TL, ctx => ctx, 'b-cache-specific', { cost: 3 });
+    reg.register('prebid-dsp', null, ctx => ctx, 'c-in-memory');
 
-    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['adapter', 'final']);
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['c-in-memory', 'b-cache-specific', 'a-lookup']);
   });
 
-  test('inside a phase: least specific first, then by label', () => {
+  test('cost never moves a hook to another order', () => {
+    const reg = createRegistry();
+    reg.register('prebid-dsp', null, ctx => ctx, 'late-cheap', { order: HOOK_ORDER.LATE, cost: 0 });
+    reg.register('prebid-dsp', null, ctx => ctx, 'default-expensive', { cost: 9 });
+    reg.register('prebid-dsp', null, ctx => ctx, 'early-expensive', { order: HOOK_ORDER.EARLY, cost: 9 });
+
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['early-expensive', 'default-expensive', 'late-cheap']);
+  });
+
+  test('equal order and cost: least specific first, then by label', () => {
     const reg = createRegistry();
     reg.register('prebid-dsp', TL, ctx => ctx, 'b-specific');
     reg.register('prebid-dsp', null, ctx => ctx, 'z-global');
@@ -336,7 +356,7 @@ describe('hook phases', () => {
     assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['y-global', 'z-global', 'a-specific', 'b-specific']);
   });
 
-  test('hooks with the same label, phase and score keep registration order', () => {
+  test('hooks equal in everything, label included, keep registration order', () => {
     const reg = createRegistry();
     const first = ctx => ctx;
     const second = ctx => ctx;
@@ -346,20 +366,13 @@ describe('hook phases', () => {
     assert.deepEqual(reg.resolve('prebid-dsp', ANY), [first, second]);
   });
 
-  test('decide hooks run before observers, whatever their phase', () => {
+  test('decide hooks run before observers, whatever their order', () => {
     const reg = createRegistry();
-    reg.register('prebid-dsp', null, ctx => ctx, 'obs-gate', { type: HOOK_TYPE.OBSERVE, phase: HOOK_PHASE.GATE });
-    reg.register('prebid-dsp', null, ctx => ctx, 'dec-finalize', { phase: HOOK_PHASE.FINALIZE });
+    reg.register('prebid-dsp', null, ctx => ctx, 'obs-late', { type: HOOK_TYPE.OBSERVE, order: HOOK_ORDER.LATE });
+    reg.register('prebid-dsp', null, ctx => ctx, 'obs-early', { type: HOOK_TYPE.OBSERVE, order: HOOK_ORDER.EARLY });
+    reg.register('prebid-dsp', null, ctx => ctx, 'dec-late', { order: HOOK_ORDER.LATE });
 
-    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['dec-finalize', 'obs-gate']);
-  });
-
-  test('observers are ordered by phase inside their type', () => {
-    const reg = createRegistry();
-    reg.register('prebid-dsp', null, ctx => ctx, 'obs-late', { type: HOOK_TYPE.OBSERVE, phase: HOOK_PHASE.FINALIZE });
-    reg.register('prebid-dsp', null, ctx => ctx, 'obs-early', { type: HOOK_TYPE.OBSERVE, phase: HOOK_PHASE.GATE });
-
-    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY, HOOK_TYPE.OBSERVE)), ['obs-early', 'obs-late']);
+    assert.deepEqual(labels(reg.resolveLabeled('prebid-dsp', ANY)), ['dec-late', 'obs-early', 'obs-late']);
   });
 });
 
@@ -373,17 +386,17 @@ describe('describe()', () => {
     const target = { dsp: { knownBidder: 'appnexus' } };
     reg.register('prebid-dsp', null, ctx => ctx, 'watch', { type: HOOK_TYPE.OBSERVE });
     reg.register('prebid-dsp', target, ctx => ctx, 'adapter');
-    reg.register('prebid-dsp', null, ctx => ctx, 'gate', { phase: HOOK_PHASE.GATE });
+    reg.register('prebid-dsp', null, ctx => ctx, 'first', { order: HOOK_ORDER.EARLY, cost: 2 });
     reg.register('postbid-ssp', null, ctx => ctx, 'post');
 
     assert.deepEqual(reg.describe(), {
       'prebid-dsp': [
-        { label: 'gate', type: 'decide', phase: 'gate', score: 0, target: null },
-        { label: 'adapter', type: 'decide', phase: 'default', score: 1, target },
-        { label: 'watch', type: 'observe', phase: 'default', score: 0, target: null },
+        { label: 'first', type: 'decide', order: 'early', cost: 2, score: 0, target: null },
+        { label: 'adapter', type: 'decide', order: 'default', cost: 0, score: 1, target },
+        { label: 'watch', type: 'observe', order: 'default', cost: 0, score: 0, target: null },
       ],
       'postbid-ssp': [
-        { label: 'post', type: 'decide', phase: 'default', score: 0, target: null },
+        { label: 'post', type: 'decide', order: 'default', cost: 0, score: 0, target: null },
       ],
     });
   });
@@ -391,8 +404,8 @@ describe('describe()', () => {
   test('matches the order resolve() runs for a request every hook matches', () => {
     const reg = createRegistry();
     reg.register('prebid-dsp', { dsp: { knownBidder: 'triplelift' } }, ctx => ctx, 'b');
-    reg.register('prebid-dsp', null, ctx => ctx, 'a', { phase: HOOK_PHASE.FINALIZE });
-    reg.register('prebid-dsp', null, ctx => ctx, 'c', { phase: HOOK_PHASE.ENRICH });
+    reg.register('prebid-dsp', null, ctx => ctx, 'a', { order: HOOK_ORDER.LATE });
+    reg.register('prebid-dsp', null, ctx => ctx, 'c', { order: HOOK_ORDER.EARLY });
     const ctx = { dsp: { id: '1', knownBidder: 'triplelift', endpointId: null }, ssp: null };
 
     assert.deepEqual(
