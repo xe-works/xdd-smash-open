@@ -13,6 +13,8 @@ which is the file path. An adapter that must run elsewhere in its stage exports
 `order` or `cost` next to the hook:
 
 ```js
+import { HOOK_ORDER } from '../../../../core/registry.js';
+
 export const order = HOOK_ORDER.LATE; // EARLY | DEFAULT | LATE
 export const cost = 3; // 0 to 9, cheaper first; for checks, not for adapters that change the request
 
