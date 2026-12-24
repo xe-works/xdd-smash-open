@@ -3,7 +3,7 @@
 Splits traffic into variants and changes behaviour per request through **config
 overrides**, so a feature needs no A/B awareness of its own.
 
-- Stage: `prebid-ssp` (runs first, before anything reads config)
+- Stage: `prebid-ssp`, with the `early` order (runs first, before anything reads config)
 - Namespace: `abTesting`
 
 A variant's `config` patch lands in `ctx.configOverrides`, which `resolveConfig`

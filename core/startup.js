@@ -12,7 +12,7 @@ function version() {
   return readJson(resolve(ROOT, 'package.json'))?.version ?? '?';
 }
 
-export function printStartup(features, protocols, port) {
+export function printStartup(features, protocols, port, hooks = {}) {
   const adapters = features.filter(f => f.side === 'dsp' || f.side === 'ssp');
   const tools = features.filter(f => f.side === 'feature');
   const ok = adapters.filter(a => !a.error);
@@ -37,6 +37,19 @@ export function printStartup(features, protocols, port) {
     for (const f of tools) {
       const scope = f.label.replace(`tool/${f.bidder}/`, '').replace('.js', '');
       console.log(`${I4}${'ok'.padEnd(6)}${f.bidder.padEnd(14)}${SEP}${scope}`);
+    }
+    console.log();
+  }
+
+  const stages = Object.keys(hooks);
+  if (stages.length > 0) {
+    console.log(`${I2}hook order:`);
+    for (const stage of stages) {
+      console.log(`${I4}${stage}`);
+      hooks[stage].forEach((h, i) => {
+        const n = `${i + 1}.`.padEnd(4);
+        console.log(`${I4}${I2}${n}${h.type.padEnd(9)}${h.order.padEnd(9)}cost ${h.cost}${SEP}score ${h.score}${SEP}${h.label}`);
+      });
     }
     console.log();
   }

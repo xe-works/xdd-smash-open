@@ -6,13 +6,13 @@ import { wrapHandler } from './validate.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
-// Scan features/injector/dsp/ and ssp/.
+// Scan dsp/ and ssp/ in dir (features/injector/ by default).
 // Returns entries: { side, bidder, stage, label, error? }
-export async function loadAdapters(registry) {
+export async function loadAdapters(registry, dir = __dir) {
   const entries = [];
 
   for (const side of ['dsp', 'ssp']) {
-    await scanBidderDir(resolve(__dir, side), side, registry, entries);
+    await scanBidderDir(resolve(dir, side), side, registry, entries);
   }
 
   return entries;
@@ -52,16 +52,20 @@ async function scanBidderDir(sideDir, side, registry, entries) {
 
 async function registerHook(filePath, label, stage, target, registry, entry) {
   let handler;
+  let order;
+  let cost;
   try {
     const mod = await import(pathToFileURL(filePath).href);
     handler = mod.default;
+    order = mod.order;
+    cost = mod.cost;
   } catch (err) {
     entry.error = err.message;
     return;
   }
 
   try {
-    registry.register(stage, target, wrapHandler(handler, label), label);
+    registry.register(stage, target, wrapHandler(handler, label), label, { order, cost });
   } catch (err) {
     entry.error = err.message;
   }

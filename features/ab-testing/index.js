@@ -1,4 +1,4 @@
-import { matchesTarget } from '../../core/registry.js';
+import { HOOK_ORDER, matchesTarget } from '../../core/registry.js';
 import { defineCounter, defineHistogram, registry as metricsRegistry } from '../../core/metrics.js';
 
 const LABEL = 'ab-testing/prebid-ssp';
@@ -180,7 +180,8 @@ export function register(registry, services, cfg) {
     return { side: 'feature', bidder: 'ab-testing', stage: 'prebid-ssp', label: LABEL };
   }
 
-  registry.register('prebid-ssp', null, createSelectorHook(experiments), LABEL);
+  // Early: other hooks of the stage may read the configOverrides it sets.
+  registry.register('prebid-ssp', null, createSelectorHook(experiments), LABEL, { order: HOOK_ORDER.EARLY });
 
   for (const [stage, specs] of metricsByStage(experiments)) {
     const record = buildStageRecorder(stage, specs);
