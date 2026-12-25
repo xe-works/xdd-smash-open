@@ -50,6 +50,12 @@
     "targets": [{}],
     "contextFields": ["req", "ts", "dsp", "ssp", "price", "crid", "experiment", "pipeline"]
   },
+  "adEvents": {
+    "enabled": false,
+    "scriptUrl": "",
+    "share": 1,
+    "targets": [{}]
+  },
   "abTesting": {
     "enabled": false,
     "experiments": [

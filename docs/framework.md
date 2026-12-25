@@ -510,7 +510,7 @@ A feature that calls a service depends on its methods. A service states what it 
 
 ```js
 // services/tracking/index.js
-export const CONTRACT = { version: 1, methods: ['pack', 'unpack', 'inject', 'addConsumer', 'routes'] };
+export const CONTRACT = { version: 2, methods: ['pack', 'unpack', 'inject', 'addConsumer', 'routes', 'defineEvent', 'on', 'events'] };
 
 export function register(services, cfg) {
   return services.register('tracking', createTrackingService(cfg.tracking ?? {}), CONTRACT);
@@ -554,6 +554,15 @@ The token is AES-256-GCM ciphertext (base64url transport). Only the fleet holds 
 - **native** — an impression tracker added to the parsed Native Ad Response (context in `?c=`). Native 1.2 responses get an `eventtrackers` entry (`event: 1`, `method: 1`); 1.1 responses get an `imptrackers` URL. Exactly one of the two is written, never both — a 1.2 renderer that also honours the legacy field would otherwise count one render twice. `jstracker` is left alone for the same reason. A response counts as 1.2 when it already carries an `eventtrackers` array or declares `ver >= 1.2`.
 
 Native creatives are mutated through `NativeCreative.mutate(fn)`, which hands `fn` the parsed response object (unwrapped from `{"native":{...}}` if wrapped) and shares one parse/stringify round-trip across every queued mutation. A non-JSON adm is returned untouched rather than corrupted.
+
+The same endpoint carries named events. A feature declares an event and the type of each field, and subscribes to it:
+
+```js
+tracking.defineEvent('click', { how: 'string', ms: 'number', touch: { ago: 'number', trusted: 'boolean' } });
+tracking.on('click', ({ event, seq, data, context, meta }) => { /* ... */ });
+```
+
+A client sends `{ v: 1, t: <token>, e: <event>, s: <seq>, d: { ... } }` as the `POST` body. An event that was not declared is dropped, and of `d` only declared fields of the declared type reach a handler: it comes from a browser. An event belongs to the feature that declares it; the service knows the envelope only. Consumers get the impression and nothing else, handlers get events and never the impression. `tracking.inject(creative, 'display', context, { scriptUrl, deferred: true })` loads a feature's own client after the ad's `load` event. `features/ad-events/` is the reference.
 
 Consumers are the seam for collection; there are none by default. Enable via the `tracking` and `impFeedback` config namespaces (both ship `enabled: false`).
 
