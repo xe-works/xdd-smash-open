@@ -39,6 +39,7 @@ Not everything is a per-request hook. HTTP endpoints, callbacks, and shared long
 6. [Services and HTTP routing](#services-and-http-routing)
    - [Declaring routes](#declaring-routes)
    - [Using a service from a feature](#using-a-service-from-a-feature)
+   - [Service contracts](#service-contracts)
    - [Auto-loading](#auto-loading)
    - [Reference: tracking + impression-feedback](#reference-tracking--impression-feedback)
 7. [A/B testing](#ab-testing)
@@ -502,6 +503,36 @@ export function register(registry, services, cfg) {
   }
 }
 ```
+
+### Service contracts
+
+A feature that calls a service depends on its methods. A service states what it offers when it registers, and a feature states what it needs, so a mismatch shows at startup and not on the first request.
+
+```js
+// services/tracking/index.js
+export const CONTRACT = { version: 1, methods: ['pack', 'unpack', 'inject', 'addConsumer', 'routes'] };
+
+export function register(services, cfg) {
+  return services.register('tracking', createTrackingService(cfg.tracking ?? {}), CONTRACT);
+}
+```
+
+```js
+// features/my-feature/index.js
+export function register(registry, services, cfg) {
+  const tracking = services.require('tracking', { version: 1, methods: ['inject'] }, 'my-feature');
+  // ...
+}
+```
+
+- `register` refuses a contract that names a method the service does not have.
+- `require` returns the service, or throws an `InterfaceError` that names the feature and what is missing: the service is not registered, declares no contract, is older than asked, or does not declare a method.
+- A feature that throws an `InterfaceError` from `register` is left out and listed under `failed` in the startup output. Every other module loads as usual. Any other error still stops the start.
+- `version` grows by one when a method is added. A method is never removed or changed under the same name, so asking for a minimum version is enough.
+- `services.get(name)` is unchanged and checks nothing. It suits an optional dependency: `services.get('tracking')?.addConsumer(fn)`.
+- `services.contracts()` lists what is declared.
+
+The contract covers the methods of a service. What a service carries for a feature, an event and its fields for one, is declared by the feature that owns it.
 
 ### Auto-loading
 
