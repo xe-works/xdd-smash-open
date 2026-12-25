@@ -336,7 +336,7 @@ test('the deferred loader fetches the script after load and hands over early tap
   const t = svc();
   const c = detect('<i></i>', 1);
   t.inject(c, 'display', { req: 'r1' }, { scriptUrl: 'https://cdn.example/e.js', deferred: true });
-  const code = c.serialize().match(/<script[^>]*>([\s\S]*)<\/script>/)[1];
+  const code = c.serialize().match(/<script[^>]*>([\s\S]*)<\/script>/i)[1];
 
   const run = readyState => {
     const on = {};
