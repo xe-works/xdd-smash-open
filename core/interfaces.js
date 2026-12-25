@@ -76,6 +76,30 @@ export function assertCreative(creative, label) {
 }
 
 //
+// What a service promises to the features that use it. Declared by the service
+// when it registers, asked for by a feature through services.require().
+//
+// { version: number, methods: string[] }
+//
+// version grows by one whenever a method is added; a method is never removed
+// or changed under the same name, so "version >= n" is all a feature has to ask.
+
+export function assertServiceContract(name, instance, contract) {
+  const label = `service "${name}"`;
+  if (!Number.isInteger(contract?.version) || contract.version < 1) {
+    throw new InterfaceError(`${label}: contract.version must be a positive integer`);
+  }
+  if (!Array.isArray(contract.methods)) {
+    throw new InterfaceError(`${label}: contract.methods must be an array`);
+  }
+  for (const method of contract.methods) {
+    if (typeof instance?.[method] !== 'function') {
+      throw new InterfaceError(`${label}: contract declares "${method}", the service has no such method`);
+    }
+  }
+}
+
+//
 // Returned by client.request(): what happened over HTTP, nothing about the protocol.
 // codec.parseResponse() turns it into the outcome of the DSP call.
 // A hook can supply one instead of the DSP call: ctx._storedResponse.

@@ -29,3 +29,16 @@ test('the startup summary has no hook order section without hooks', t => {
   assert.ok(!captureStartup(t, {}).some(l => l.includes('hook order')));
   assert.ok(!captureStartup(t, undefined).some(l => l.includes('hook order')));
 });
+
+test('a feature left out at load is listed as failed, not as loaded', t => {
+  const log = t.mock.method(console, 'log', () => {});
+  printStartup([
+    { side: 'feature', bidder: 'good', label: 'tool/good/postbid-ssp' },
+    { side: 'feature', bidder: 'bad', label: 'features/bad', error: 'bad: needs service "mail" version 2, found version 1' },
+  ], ['ortb'], 3000, {});
+  const lines = log.mock.calls.map(c => c.arguments.join(' '));
+
+  assert.ok(lines.some(l => l.includes('features (1):')));
+  assert.ok(lines.some(l => /FAILED\s*features\/bad - bad: needs service "mail"/.test(l)));
+  assert.ok(!lines.some(l => /ok\s+bad/.test(l)));
+});

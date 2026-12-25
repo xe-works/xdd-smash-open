@@ -94,6 +94,8 @@ export function createTrackingService(cfg) {
   };
 }
 
+export const CONTRACT = { version: 1, methods: ['pack', 'unpack', 'inject', 'addConsumer', 'routes'] };
+
 export function register(services, cfg) {
-  return services.register('tracking', createTrackingService(cfg.tracking ?? {}));
+  return services.register('tracking', createTrackingService(cfg.tracking ?? {}), CONTRACT);
 }

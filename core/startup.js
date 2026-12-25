@@ -14,9 +14,9 @@ function version() {
 
 export function printStartup(features, protocols, port, hooks = {}) {
   const adapters = features.filter(f => f.side === 'dsp' || f.side === 'ssp');
-  const tools = features.filter(f => f.side === 'feature');
+  const tools = features.filter(f => f.side === 'feature' && !f.error);
   const ok = adapters.filter(a => !a.error);
-  const failed = adapters.filter(a => a.error);
+  const failed = features.filter(a => a.error);
 
   console.log(`\nxdd-smash v${version()}\n`);
 

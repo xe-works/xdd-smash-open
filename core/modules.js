@@ -1,12 +1,12 @@
 import { readdirSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { InterfaceError } from './interfaces.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dir, '..');
 
-async function loadDir(kind, invoke) {
-  const dir = resolve(ROOT, kind);
+async function loadDir(kind, invoke, dir = resolve(ROOT, kind)) {
   if (!existsSync(dir)) return [];
 
   const out = [];
@@ -18,7 +18,17 @@ async function loadDir(kind, invoke) {
     const mod = await import(path);
     if (typeof mod.register !== 'function') continue;
 
-    const res = await invoke(mod);
+    let res;
+    try {
+      res = await invoke(mod);
+    } catch (err) {
+      // A dependency that does not fit leaves this one module out; anything
+      // else is a bug and stops the start.
+      if (!(err instanceof InterfaceError)) throw err;
+      out.push({ side: kind.slice(0, -1), bidder: entry.name, label: `${kind}/${entry.name}`, error: err.message });
+      console.log(`[modules] skipped ${kind.slice(0, -1)}: ${entry.name} - ${err.message}`);
+      continue;
+    }
     if (Array.isArray(res)) out.push(...res);
     else if (res) out.push(res);
     console.log(`[modules] loaded ${kind.slice(0, -1)}: ${entry.name}`);
@@ -26,9 +36,9 @@ async function loadDir(kind, invoke) {
   return out;
 }
 
-export async function loadModules({ registry, services, cfg }) {
-  const svc = await loadDir('services', mod => mod.register(services, cfg));
-  const feat = await loadDir('features', mod => mod.register(registry, services, cfg));
+export async function loadModules({ registry, services, cfg, root = ROOT }) {
+  const svc = await loadDir('services', mod => mod.register(services, cfg), resolve(root, 'services'));
+  const feat = await loadDir('features', mod => mod.register(registry, services, cfg), resolve(root, 'features'));
   return { services: svc, features: feat };
 }
 
