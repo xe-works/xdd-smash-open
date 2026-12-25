@@ -77,4 +77,4 @@ are yours. Which one applies is agreed at contract time.
 |--|--|
 | [docs/framework.md](docs/framework.md) | Hooks, injector, features |
 | [docs/metrics.md](docs/metrics.md) | Prometheus, Grafana |
-| [docs/deployment.md](docs/deployment.md) | What exists on deployment today |
+| [docs/deployment.md](docs/deployment.md) | Running it yourself, or managed smash |

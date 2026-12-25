@@ -178,11 +178,13 @@ How we run it, and what to expect:
   recorded in `ctx.meta.errors` and that request ends as a no-bid. The process
   keeps serving.
 
-Not there yet: a written deployment guide ([docs/deployment.md](docs/deployment.md)
-says what exists today), and a guide for platforms other than
-Xeworks ([#25](https://github.com/xe-works/xdd-smash-open/issues/25)). Smash
-ships integrated with [Xeworks](https://xe.works); nothing in `core/` depends on
-it.
+Deployment tooling is not part of this repository. You can run smash yourself
+from what is described above, or have xdd run it for you as a paid service,
+managed smash: see [docs/deployment.md](docs/deployment.md).
+
+Not there yet: a guide for platforms other than Xeworks
+([#25](https://github.com/xe-works/xdd-smash-open/issues/25)). Smash ships
+integrated with [Xeworks](https://xe.works); nothing in `core/` depends on it.
 
 ## Before you expose it
 
