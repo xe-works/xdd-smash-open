@@ -5,9 +5,12 @@ one review before it merges. That applies to us as much as to you.
 
 ## Getting set up
 
-Not written yet — see [#6](https://github.com/xe-works/xdd-smash-open/issues/6).
-Getting from a clone to a running bidder should take minutes, and setting that
-out properly is its own piece of work. Help is welcome there.
+Node 22 or newer, then `npm ci`. The [README](README.md#try-it-in-two-minutes)
+takes you from a clone to a bid response with a stand-in DSP. `npm test` and
+`npm run lint` are what CI runs.
+
+A fuller local setup is tracked in
+[#6](https://github.com/xe-works/xdd-smash-open/issues/6). Help is welcome there.
 
 ## Where code goes
 
@@ -22,11 +25,14 @@ injector and how a feature registers itself. Adding a feature is dropping a
 directory with an `index.js` that exports `register`; nothing central needs
 editing, which is the point.
 
-`core/` is maintained by xdd and pull requests from forks that touch it are
-rejected automatically. If you need something from core, open an issue
-describing the use case and we will either integrate it or point you at the
-seam that already does the job. This is not gatekeeping for its own sake: every
-client fork inherits core, so a change there lands on all of them.
+`core/` is maintained by xdd. If you need something from core, open an issue
+describing the use case first, and we will either integrate it or point you at
+the seam that already does the job. A pull request that touches `core/` is
+merged only after that conversation. This is not gatekeeping for its own sake:
+every client fork inherits core, so a change there lands on all of them.
+
+In a private client repository the rule is enforced: a pull request from a fork
+that touches `core/` fails the `Protect core` check.
 
 ## Pull requests
 
@@ -71,4 +77,4 @@ are yours. Which one applies is agreed at contract time.
 |--|--|
 | [docs/framework.md](docs/framework.md) | Hooks, injector, features |
 | [docs/metrics.md](docs/metrics.md) | Prometheus, Grafana |
-| [docs/deployment.md](docs/deployment.md) | Deploy to production |
+| [docs/deployment.md](docs/deployment.md) | What exists on deployment today |

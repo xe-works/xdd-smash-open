@@ -35,9 +35,9 @@ SSP / SDK -> ad management platform (e.g. Xeworks) -> xdd-smash -> DSP
 - **Test on live traffic before you commit.** `ab-testing` splits traffic and
   changes any feature's settings per request, so a change proves itself on a
   share of traffic first.
-- **Small enough to read.** The core is about 1,600 lines in 25 files, with one
+- **Small enough to read.** The core is under 2,000 lines in 25 files, with one
   runtime dependency (`prom-client`), no build step and plain ES modules on
-  Node 22.
+  Node 22. `redis` is installed for the `user-dedup` feature only.
 - **Yours.** Apache 2.0. What you build on it stays private if you want it to.
 
 What it is used for depends on where you sit:
@@ -88,23 +88,25 @@ A valid request always gets HTTP 200: the DSP's bids, or an empty `seatbid`
 when there is nothing to return. `ext.smash` is removed from the request before
 it reaches the DSP.
 
-The full request shape is in [docs/framework.md](docs/framework.md).
+The full request and response shape is in
+[docs/framework.md](docs/framework.md#request-and-response).
 
 ## How you build on it
 
-Every request runs through four stages. A hook is a function bound to one of
+Every request runs through five stages. A hook is a function bound to one of
 them: it receives the request context, changes it, and returns it.
 
 ```
 caller  -->  prebid-ssp  -->  prebid-dsp  -->  DSP
                                                 |
-caller  <--  postbid-ssp  <--  postbid-dsp  <---+
+caller  <--  postbid-ssp  <--  postbid-dsp  <--  on-dsp-response
 ```
 
 | Stage | When it runs | Use it to |
 |---|---|---|
 | `prebid-ssp` | request arrived | validate supply, block bad traffic |
 | `prebid-dsp` | before the DSP request goes out | enrich, add DSP fields and auth |
+| `on-dsp-response` | right after the DSP call, whatever it returned | read the exact request and response, reject a response |
 | `postbid-dsp` | the DSP returned bids | validate and filter bids |
 | `postbid-ssp` | before the response goes back | final filtering, creative wrapping |
 
@@ -132,9 +134,11 @@ There are two ways to add code:
 // features/my-feature/index.js
 import hook from './prebid-dsp.js';
 
+const LABEL = 'my-feature/prebid-dsp';
+
 export function register(registry) {
-  registry.register('prebid-dsp', null, hook, 'my-feature/prebid-dsp');
-  return { side: 'feature', bidder: 'my-feature', stage: 'prebid-dsp' };
+  registry.register('prebid-dsp', null, hook, LABEL);
+  return { side: 'feature', bidder: 'my-feature', stage: 'prebid-dsp', label: LABEL };
 }
 ```
 
@@ -175,7 +179,8 @@ How we run it, and what to expect:
   recorded in `ctx.meta.errors` and that request ends as a no-bid. The process
   keeps serving.
 
-Not there yet: a written deployment guide, and a guide for platforms other than
+Not there yet: a written deployment guide ([docs/deployment.md](docs/deployment.md)
+says what exists today), and a guide for platforms other than
 Xeworks ([#25](https://github.com/xe-works/xdd-smash-open/issues/25)). Smash
 ships integrated with [Xeworks](https://xe.works); nothing in `core/` depends on
 it.

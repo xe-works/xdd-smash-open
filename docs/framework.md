@@ -16,11 +16,12 @@ Not everything is a per-request hook. HTTP endpoints, callbacks, and shared long
 
 ## Contents
 
-1. [Pipeline](#pipeline)
-2. [Hook contract](#hook-contract)
+1. [Request and response](#request-and-response)
+2. [Pipeline](#pipeline)
+3. [Hook contract](#hook-contract)
    - [Decide and observe](#decide-and-observe)
    - [Hook order](#hook-order)
-3. [Context API](#context-api)
+4. [Context API](#context-api)
    - [Reading context](#reading)
    - [What went over the wire](#what-went-over-the-wire)
    - [Modifying the outbound request](#modifying-the-outbound-request-prebid-dsp)
@@ -28,22 +29,71 @@ Not everything is a per-request hook. HTTP endpoints, callbacks, and shared long
    - [Signals](#signals)
    - [Tracking feature data](#tracking-feature-data)
    - [Reporting back to the caller](#reporting-back-to-the-caller)
-4. [Injector](#injector)
+5. [Injector](#injector)
    - [Directory structure](#directory-structure)
    - [File naming](#file-naming)
    - [Execution order](#execution-order)
    - [Adapter config](#adapter-config)
-5. [Features](#features)
+6. [Features](#features)
    - [Stateless](#stateless)
    - [Stateful](#stateful)
-6. [Services and HTTP routing](#services-and-http-routing)
+7. [Services and HTTP routing](#services-and-http-routing)
    - [Declaring routes](#declaring-routes)
    - [Using a service from a feature](#using-a-service-from-a-feature)
    - [Auto-loading](#auto-loading)
    - [Reference: tracking + impression-feedback](#reference-tracking--impression-feedback)
-7. [A/B testing](#ab-testing)
-8. [Examples](#examples)
-9. [Glossary](#glossary)
+8. [A/B testing](#ab-testing)
+9. [Examples](#examples)
+10. [Glossary](#glossary)
+
+---
+
+## Request and response
+
+A request is an OpenRTB 2.5 body sent by `POST` to any path, with the header `X-Smash-Protocol: openrtb/2.5`. What makes it a smash request is the `ext.smash` block, read from `imp[0].ext.smash` or, when it is not there, from the top-level `ext.smash`:
+
+```json
+"ext": { "smash": {
+  "dsp": {
+    "id": "333",
+    "endpointId": "77",
+    "knownBidder": "appnexus",
+    "params": { "placementId": "123" },
+    "destination": { "url": "https://dsp.example/bid" }
+  },
+  "ssp": { "id": "100", "endpointId": "5", "knownBidder": null, "params": {} },
+  "ext": { "client": "acme" }
+} }
+```
+
+| Field | | |
+|---|---|---|
+| `dsp.id` | required | the seat, `ctx.dsp.id` (always a string) |
+| `dsp.destination.url` | required | where the DSP request goes |
+| `dsp.endpointId`, `dsp.knownBidder`, `dsp.params` | optional | `ctx.dsp.*`; `knownBidder` picks the adapter directory |
+| `ssp` | optional | same fields as `dsp` without `destination`, `ctx.ssp.*`; `ctx.ssp` is `null` without it |
+| `ext` | optional | free-form data from the caller, `ctx.ext`. `ext.client` names the caller and becomes the `client` label of the [metrics](metrics.md). Features read their own per-request switches here, for example `ext.dspTrace` |
+
+A request without `ext.smash`, `dsp.id` or `dsp.destination.url` gets HTTP 400, and so does one without the protocol header. `ext.smash` is removed before the request goes to the DSP.
+
+A valid request always gets HTTP 200. The body is the DSP's response with the bids that survived, or `{ "seatbid": [] }` when there is nothing to return. Either way it carries `ext.smash`:
+
+```json
+"ext": { "smash": {
+  "requestId": "0b0c7c1e-6a0f-4d0e-9a55-2f1d3c8e7a10",
+  "elapsed": 43.1,
+  "tmax": 300,
+  "dsp": { "latency": 41.7, "status": "ok", "code": 200 },
+  "pipeline": [{ "stage": "prebid-ssp", "handlers": ["my-feature/prebid-ssp"] }],
+  "blockedBy": "prebid-dsp",
+  "blockReason": "why a hook stopped the request",
+  "warnings": [{ "feature": "my-feature", "reason": "cache unavailable" }],
+  "errors": [{ "stage": "prebid-dsp", "handler": "my-feature/prebid-dsp", "error": "message" }],
+  "ext": { "myFeature": {} }
+} }
+```
+
+`elapsed` and `dsp.latency` are milliseconds. `dsp` is present when the DSP was called, with the [status of the call](#what-went-over-the-wire). `pipeline` lists the stages that ran and the labels of the hooks of each. `blockedBy`, `blockReason`, `warnings`, `errors` and `ext` appear only when set; see [Reporting back to the caller](#reporting-back-to-the-caller).
 
 ---
 
@@ -191,6 +241,9 @@ ctx.dsp.endpointId      // DSP endpoint id on the Xeworks platform
 ctx.dsp.knownBidder     // matched dsp/ directory name, null if not recognized
 ctx.dsp.params          // per-request DSP params from ext.smash.dsp.params
 
+// Caller: whatever the caller put in ext.smash.ext, {} when absent. Read-only.
+ctx.ext.client          // who sent the request; the `client` label of the metrics
+
 // SSP — populated from ext.smash.ssp sent by Xeworks
 ctx.ssp.id              // SSP id on the Xeworks platform
 ctx.ssp.endpointId      // SSP endpoint id on the Xeworks platform
@@ -227,21 +280,34 @@ ctx.impression.nativeContext    // request.context
 // Device / user. Structured user agent (device.sua, OpenRTB 2.6) is folded into
 // the flat fields it mirrors, so a hook never handles two shapes for one fact.
 // A plain field always wins over the sua value it duplicates.
-ctx.device.country
+ctx.device.country      // device.geo.country
+ctx.device.region       // device.geo.region
+ctx.device.city         // device.geo.city
 ctx.device.os
 ctx.device.osv          // device.osv, else sua.platform.version as major.minor
 ctx.device.type         // device.devicetype enum, else derived from sua.mobile
 ctx.device.browsers     // every sua brand in order, null if absent
+ctx.device.make
+ctx.device.model
 ctx.device.ifa
 ctx.device.ua
 ctx.device.ip
-ctx.user.eids
-ctx.user.ids
+ctx.device.ipv6
+ctx.device.lang         // device.language
+ctx.device.dnt          // 0 when absent
+ctx.device.lmt          // 0 when absent
+ctx.device.connectiontype
+ctx.user.id
+ctx.user.buyeruid
+ctx.user.eids           // user.ext.eids, [] when absent
+ctx.user.ids            // {} unless a hook fills it
 
 // Privacy
 ctx.privacy.gdpr        // 0 | 1 | null
 ctx.privacy.consent
 ctx.privacy.usPrivacy
+ctx.privacy.gpp         // regs.gpp, else regs.ext.gpp
+ctx.privacy.gppSid      // regs.gpp_sid, else regs.ext.gpp_sid
 
 // Publisher / content
 ctx.publisher.domain
