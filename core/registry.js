@@ -1,6 +1,6 @@
 import { assertHook } from './interfaces.js';
 
-export const STAGES = ['prebid-ssp', 'prebid-dsp', 'on-dsp-response', 'postbid-dsp', 'postbid-ssp'];
+export const STAGES = ['prebid-ssp', 'prebid-dsp', 'postbid-dsp', 'postbid-ssp'];
 
 // A hook decides (default) or observes. Each type has its own list per stage,
 // and types run in the order they are declared here: decide, then observe.

@@ -52,16 +52,16 @@ describe('register', () => {
     for (const cfg of [{}, { dspTrace: {} }, { dspTrace: { enabled: false } }, { dspTrace: { enabled: 'true' } }]) {
       const registry = createRegistry();
       assert.equal(register(registry, null, cfg), null);
-      assert.equal(registry.resolve('on-dsp-response', {}).length, 0);
+      assert.equal(registry.resolve('postbid-dsp', {}).length, 0);
     }
   });
 
-  test('when enabled: one observer on on-dsp-response', () => {
+  test('when enabled: one observer on postbid-dsp', () => {
     const registry = createRegistry();
     const info = register(registry, null, { dspTrace: { enabled: true } });
-    assert.equal(info.stage, 'on-dsp-response');
-    assert.deepEqual(registry.resolveLabeled('on-dsp-response', {}, HOOK_TYPE.OBSERVE).map(h => h.label), ['dsp-trace/on-dsp-response']);
-    assert.equal(registry.resolve('on-dsp-response', {}, HOOK_TYPE.DECIDE).length, 0);
+    assert.equal(info.stage, 'postbid-dsp');
+    assert.deepEqual(registry.resolveLabeled('postbid-dsp', {}, HOOK_TYPE.OBSERVE).map(h => h.label), ['dsp-trace/postbid-dsp']);
+    assert.equal(registry.resolve('postbid-dsp', {}, HOOK_TYPE.DECIDE).length, 0);
   });
 });
 
@@ -124,11 +124,12 @@ describe('the trace', () => {
     assert.equal(traceOf(result), undefined);
   });
 
-  test('runs after a decide hook that rejects the DSP response', async () => {
+  test('nothing on a stored response, and no error', async () => {
     const registry = makeRegistry();
-    registry.register('on-dsp-response', null, () => null, 'reject');
+    registry.register('prebid-dsp', null, ctx => { ctx._storedResponse = OK; return ctx; }, 'stored');
     const result = await pipeline(makeReq(), makeBidRequest(), registry, makeClient(OK));
-    assert.equal(result.ext.smash.blockedBy, 'on-dsp-response');
-    assert.equal(traceOf(result).response.raw, DSP_RAW);
+    assert.equal(result.seatbid[0].bid[0].price, 1.5);
+    assert.equal(traceOf(result), undefined);
+    assert.equal(result.ext.smash.errors, undefined);
   });
 });

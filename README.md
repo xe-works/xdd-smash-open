@@ -112,7 +112,8 @@ caller  <--  postbid-ssp  <--  postbid-dsp  <---+
 A hook either **decides** or **observes**. A decide hook can stop the request by
 returning `null`. An observer only watches: the pipeline does not wait for it,
 and its failure never blocks a request or changes a bid. That keeps logging and
-tracing I/O off the bid path.
+tracing I/O off the bid path. Observers of `postbid-dsp` also run when the DSP
+returned no bids, so a trace covers every DSP call.
 
 The context is the bid request normalised into one shape, whatever the caller
 sent: `ctx.impression`, `ctx.device`, `ctx.user`, `ctx.privacy`, `ctx.dsp`,

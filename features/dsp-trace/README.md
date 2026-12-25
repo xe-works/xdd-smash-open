@@ -3,7 +3,7 @@
 Returns the DSP request and response exactly as they went over the wire, for
 the caller to log (the XE sample logger).
 
-- Stage: `on-dsp-response`, as an observer
+- Stage: `postbid-dsp`, as an observer, so it also runs when the DSP returned no bids
 - Namespace: `dspTrace`
 
 Off unless the root config allows it: the bid endpoint has no auth, and the
@@ -37,13 +37,10 @@ hook dropped later stays `ok`.
 
 ## When there is no trace
 
-- The DSP was not called: a prebid hook stopped the request, or `tmax` ran out.
+- The DSP was not called: a prebid hook stopped the request, `tmax` ran out, or a hook supplied a stored response (`ctx._storedResponse`).
 - The caller did not ask, or the feature is off in the root config.
 
 A trace can still miss parts:
 
 - `response.raw` is `null` when the DSP sent no body (204) or no response came (timeout, connection error). On any other HTTP status it holds the body.
 - `request.url` has no user, password or query string. No headers.
-
-> [!NOTE]
-> A stored response (`ctx._storedResponse`) does not run `on-dsp-response`, so it gives no trace.
