@@ -46,9 +46,7 @@ async function _run(ctx, codec, registry, client) {
     const stored = ctx._storedResponse;
     ctx.io.dspResponse = stored.failure ? null : { headers: stored.headers, raw: stored.response };
     if (!ctx.responses.length) {
-      const { bids } = codec.parseResponse(stored);
-      if (!bids) return codec.buildNoResponse(ctx);
-      ctx.responses = bids;
+      ctx.responses = codec.parseResponse(stored).bids ?? [];
     }
   } else {
     const dspReq = codec.buildRequest(ctx);
@@ -62,9 +60,13 @@ async function _run(ctx, codec, registry, client) {
     ctx.io.dspRequest = dspReq;
     ctx.io.dspResponse = result.failure ? null : { headers: result.headers, raw: result.response };
 
-    if (await runChain('on-dsp-response', ctx, registry) === null) return codec.buildNoResponse(ctx);
-    if (!bids) return codec.buildNoResponse(ctx);
-    ctx.responses = bids;
+    ctx.responses = bids ?? [];
+  }
+
+  // No bids to decide on, but the observers still see the result of the call.
+  if (!ctx.responses.length) {
+    await runChain('postbid-dsp', ctx, registry, { observeOnly: true });
+    return codec.buildNoResponse(ctx);
   }
 
   if (await runChain('postbid-dsp', ctx, registry) === null) return codec.buildNoResponse(ctx);
@@ -73,11 +75,16 @@ async function _run(ctx, codec, registry, client) {
   return codec.buildResponse(ctx) ?? codec.buildNoResponse(ctx);
 }
 
-async function runChain(stage, ctx, registry) {
+// Runs the hooks of a stage: decide, then observe. With observeOnly, the decide hooks are skipped.
+async function runChain(stage, ctx, registry, { observeOnly = false } = {}) {
   const trace = { stage, handlers: [] };
   ctx.meta.pipeline.push(trace);
 
-  const result = await runDecide(stage, ctx, registry.resolveLabeled(stage, ctx, HOOK_TYPE.DECIDE), trace);
+  let result = ctx;
+  if (!observeOnly) {
+    result = await runDecide(stage, ctx, registry.resolveLabeled(stage, ctx, HOOK_TYPE.DECIDE), trace);
+  }
+
   runObserve(stage, ctx, registry.resolveLabeled(stage, ctx, HOOK_TYPE.OBSERVE), trace);
   return result;
 }

@@ -16,9 +16,9 @@ describe('injector file names', () => {
     }
   });
 
-  test('on-dsp-response takes seat and endpoint scopes like any stage', () => {
-    assert.deepEqual(parseBidderFilename('seat-333.ep-456.on-dsp-response.js', '_', 'dsp'), {
-      stage: 'on-dsp-response',
+  test('a stage takes seat and endpoint scopes', () => {
+    assert.deepEqual(parseBidderFilename('seat-333.ep-456.postbid-dsp.js', '_', 'dsp'), {
+      stage: 'postbid-dsp',
       target: { _side: 'dsp', seatId: '333', endpointId: '456' },
     });
   });

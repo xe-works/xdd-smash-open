@@ -229,13 +229,6 @@ describe('hook types', () => {
   const ANY = { dsp: { id: '333', knownBidder: 'triplelift', endpointId: null }, ssp: null };
   const labels = list => list.map(h => h.label);
 
-  test('on-dsp-response is a stage', () => {
-    const reg = createRegistry();
-    const hook = ctx => ctx;
-    reg.register('on-dsp-response', null, hook, 'x');
-    assert.deepEqual(reg.resolve('on-dsp-response', ANY), [hook]);
-  });
-
   test('a hook decides unless registered as an observer', () => {
     const reg = createRegistry();
     const hook = ctx => ctx;

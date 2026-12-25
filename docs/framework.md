@@ -108,8 +108,6 @@ Xeworks  -->  xdd-smash
                    |
               --- DSP ---     HTTP call to the DSP
                    |
-              on-dsp-response the DSP answered (or did not): any result of the call
-                   |
               postbid-dsp     validate/transform the DSP response
                    |
               postbid-ssp     final processing before returning to Xeworks
@@ -121,11 +119,10 @@ Xeworks  <--  response
 |---|---|---|
 | `prebid-ssp` | Before DSP request is built | Validate SSP context, block bad traffic |
 | `prebid-dsp` | Before DSP request is sent | Add DSP fields, set auth headers |
-| `on-dsp-response` | Right after the DSP call, whatever it returned: bid, empty `seatbid`, 204, non-200, timeout, network error | Read what went over the wire (`ctx.io`), reject a response the DSP sent |
 | `postbid-dsp` | After DSP responds with bids | Validate bid, filter |
 | `postbid-ssp` | Before returning to Xeworks | Final filtering, creative wrapping |
 
-`on-dsp-response` runs only when the DSP is actually called: not when a hook blocked earlier, the time ran out, or a hook supplied a stored response. Unlike the stages after it, it also runs when the DSP sent nothing to bid with.
+The [observers](#decide-and-observe) of `postbid-dsp` also run when there are no bids: an empty `seatbid`, a 204, a non-200, a timeout or a network error. Its decide hooks do not, and `postbid-ssp` does not run at all. When a hook blocked earlier or the time ran out, nothing in `postbid-dsp` runs. A stored response counts as a DSP result.
 
 ---
 
@@ -150,8 +147,8 @@ A hook either decides (the default) or observes. The type is given when the hook
 ```js
 import { HOOK_TYPE } from '../../core/registry.js';
 
-registry.register('postbid-dsp', target, hook, label);                                   // decides
-registry.register('on-dsp-response', target, hook, label, { type: HOOK_TYPE.OBSERVE });   // observes
+registry.register('postbid-dsp', target, hook, label);                                // decides
+registry.register('postbid-dsp', target, hook, label, { type: HOOK_TYPE.OBSERVE });   // observes
 ```
 
 Any other value makes `register` throw.
@@ -161,9 +158,9 @@ Any other value makes `register` throw.
 | Returns `null` | stops the pipeline: no-bid, `blockedBy` = the stage | ignored |
 | Throws | logged to `ctx.meta.errors`, no-bid | logged to `ctx.meta.errors`, nothing else |
 | Returns a promise | awaited before the next hook | not awaited; a rejection is counted in `smash_observer_errors_total` |
-| Runs | in order until one stops the stage | after every decide hook of the stage, also when one of them stopped it |
+| Runs | in order until one stops the stage | after every decide hook of the stage, also when one of them stopped it; in `postbid-dsp` also when the DSP returned no bids |
 
-An observer is for anything that watches rather than decides: logging, tracing, metrics. Because it runs last in its stage, it sees the stage's final state.
+An observer is for anything that watches rather than decides: logging, tracing, metrics. Because it runs last in its stage, it sees the stage's final state. In `postbid-dsp` that can be no bids at all: `ctx.responses` is then empty, and `ctx.meta.dsp.status` says why. With a stored response the DSP was not called: `ctx.meta.dsp.status` and `ctx.io.dspRequest` are `null`.
 
 > [!IMPORTANT]
 > **An observer must not change `ctx` or delay the response.**
@@ -318,7 +315,7 @@ ctx.content.cats
 
 ### What went over the wire
 
-`ctx.io` holds the DSP request and response exactly as they went over the wire. It is set right after the DSP call, so it can be read from `on-dsp-response` on. Unlike `ctx.meta`, it is never sent back to the caller: it carries auth headers and full bodies.
+`ctx.io` holds the DSP request and response exactly as they went over the wire. It is set right after the DSP call, so it can be read from `postbid-dsp` on. Unlike `ctx.meta`, it is never sent back to the caller: it carries auth headers and full bodies.
 
 ```js
 ctx.io.dspRequest       // the built request: { url, body, headers, serialize() }; null when the DSP was not called
@@ -327,7 +324,7 @@ ctx.io.dspResponse      // { headers, raw } when a response came, or the one a s
 ctx.io.dspResponse.raw  // the body as received, a string, for any HTTP status; null when the DSP sent none (204)
 
 // the outcome of the call, read by the protocol codec, also returned to the caller in ext.smash.dsp
-ctx.meta.dsp.status     // 'ok' (at least one bid) | 'no-bid' (204, or 200 without bids) | 'dsp-error' (another HTTP status, or a 200 that is not a JSON object) | 'timeout' | 'error'
+ctx.meta.dsp.status     // null when the DSP was not called (a stored response too) | 'ok' (at least one bid) | 'no-bid' (204, or 200 without bids) | 'dsp-error' (another HTTP status, or a 200 that is not a JSON object) | 'timeout' | 'error'
 ctx.meta.dsp.code       // the HTTP status when a response came, otherwise null
 ctx.meta.dsp.latency    // ms
 ```
@@ -440,7 +437,6 @@ The filename encodes which stage to run on and optional targeting filters:
 | `seat-333.prebid-dsp.js` | `appnexus` | Appnexus + seat 333 |
 | `seat-333.prebid-dsp.js` | `_` | Any DSP, seat 333 |
 | `ep-456.postbid-ssp.js` | `_` | Any SSP, endpoint 456 |
-| `on-dsp-response.js` | `appnexus` | Any Appnexus call, whatever it returned |
 | `seat-333.ep-456.prebid-dsp.js` | `appnexus` | Appnexus + seat 333 + endpoint 456 |
 
 Unrecognised filenames (`config.json`, `helpers.js`, etc.) are silently skipped.
@@ -471,7 +467,7 @@ export default function(ctx) {
 }
 ```
 
-Any [pipeline stage](#pipeline) can be the stage in a file name, `on-dsp-response` included. The injector registers decide hooks; an observer is registered from a feature's `register`.
+Any [pipeline stage](#pipeline) can be the stage in a file name. The injector registers decide hooks; an observer is registered from a feature's `register`.
 
 ### Adapter config
 
@@ -523,7 +519,7 @@ A stateful feature depends on external state such as Redis or a database. It mus
 
 A feature that watches registers its hook as an [observer](#decide-and-observe): it cannot block a bid by accident, and it sees each stage's final state.
 
-`features/dsp-trace/` is a reference implementation. It observes `on-dsp-response` and, when the caller asks, returns the DSP request and response as they went over the wire, read from [`ctx.io`](#what-went-over-the-wire).
+`features/dsp-trace/` is a reference implementation. It observes `postbid-dsp`, which covers a call without bids too, and, when the caller asks, returns the DSP request and response as they went over the wire, read from [`ctx.io`](#what-went-over-the-wire).
 
 ---
 
@@ -681,7 +677,7 @@ export default function(ctx) {
 
 **Pre-bid stage.** Everything that happens before the DSP responds. Includes `prebid-ssp` (processing the incoming Xeworks request) and `prebid-dsp` (shaping it for the DSP).
 
-**Postbid.** Everything that happens after the DSP responds. Includes `on-dsp-response` (any result of the DSP call), `postbid-dsp` (processing the DSP response) and `postbid-ssp` (finalizing before returning to Xeworks).
+**Postbid.** Everything that happens after the DSP responds. Includes `postbid-dsp` (processing the DSP response) and `postbid-ssp` (finalizing before returning to Xeworks).
 
 **Seat.** A buyer account identifier used by DSPs. `ctx.dsp.id` is the seat id. Used in injector file naming as `seat-N`.
 
