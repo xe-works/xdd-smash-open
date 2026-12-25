@@ -55,8 +55,8 @@ and must fail open.
 or wrapper accepts from bidders, and what you ask for on a request going 
 out to one of your own paths.
 
-**hook.** A function bound to one of five stages: `prebid-ssp`, `prebid-dsp`, 
-`on-dsp-response`, `postbid-dsp`, `postbid-ssp`. It receives `ctx`, changes it, and returns it. 
+**hook.** A function bound to one of four stages: `prebid-ssp`, `prebid-dsp`, 
+`postbid-dsp`, `postbid-ssp`. It receives `ctx`, changes it, and returns it. 
 Returning `null` ends the request as a no-bid.
 
 **MMP.** Mobile measurement partner. The tracker for apps, and a neutral 

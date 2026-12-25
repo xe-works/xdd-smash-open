@@ -93,20 +93,19 @@ The full request and response shape is in
 
 ## How you build on it
 
-Every request runs through five stages. A hook is a function bound to one of
+Every request runs through four stages. A hook is a function bound to one of
 them: it receives the request context, changes it, and returns it.
 
 ```
 caller  -->  prebid-ssp  -->  prebid-dsp  -->  DSP
                                                 |
-caller  <--  postbid-ssp  <--  postbid-dsp  <--  on-dsp-response
+caller  <--  postbid-ssp  <--  postbid-dsp  <---+
 ```
 
 | Stage | When it runs | Use it to |
 |---|---|---|
 | `prebid-ssp` | request arrived | validate supply, block bad traffic |
 | `prebid-dsp` | before the DSP request goes out | enrich, add DSP fields and auth |
-| `on-dsp-response` | right after the DSP call, whatever it returned | read the exact request and response, reject a response |
 | `postbid-dsp` | the DSP returned bids | validate and filter bids |
 | `postbid-ssp` | before the response goes back | final filtering, creative wrapping |
 
