@@ -33,6 +33,16 @@ Without a token the endpoint is open — always set `metricsToken` in production
 
 **`blocked_by`** values: pipeline stage name (`prebid-ssp`, `prebid-dsp`, `postbid-dsp`, `postbid-ssp`) or `tmax`
 
+## Feature metrics
+
+Present only when the feature is enabled.
+
+| Metric | Type | Labels | Feature |
+|---|---|---|---|
+| `smash_ad_events_total` | counter | `client`, `endpoint_id`, `event` | [ad-events](../features/ad-events/README.md) |
+| `smash_ad_clicks_total` | counter | `client`, `endpoint_id`, `how`, `touch` | ad-events |
+| `smash_ad_click_delay_milliseconds` | histogram | `client`, `endpoint_id` | ad-events |
+
 ## Prometheus scrape config
 
 ```yaml
